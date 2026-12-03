@@ -7,11 +7,11 @@ $dest = "$env:TEMP\GameOptimizerPro.ps1"
 # integrity check against corruption/tampering in transit -- it does not
 # replace reading the source, but lets users verify what they're about
 # to run with Admin rights without having to read the whole script by hand.
-$ExpectedHash = "78AA8890873BD96E5DCFF6A915B0BA706BB3C08F0877903D3BC9B2BDBC8E6278"
+$ExpectedHash = "9DFF3F0A28C6417E1F5F78FA1571AF4A052D495E4326523BD91E4E71319BEF18"
 
 # Keep this in sync with $Script:AppVersion in GameOptimizerPro.ps1. It also picks the
 # release tag the script is downloaded from (see below); integrity is $ExpectedHash.
-$ScriptVersion = "1.3.1"
+$ScriptVersion = "1.3.2"
 
 Write-Host ""
 Write-Host "  GameOptimizerPro v$ScriptVersion Installer" -ForegroundColor Red

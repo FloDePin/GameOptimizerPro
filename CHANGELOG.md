@@ -6,6 +6,31 @@ All notable changes to GameOptimizerPro (the PowerShell edition), newest first. 
 
 ---
 
+## [1.3.2] — 2026-12-03
+
+Fixes from a second complete read of the code. No new tweaks, nothing removed: 105 tweaks, presets 17 / 66 / 82.
+
+- **DNS: Revert brings back the right servers** — if you changed the DNS servers by hand after an *Apply* and then applied a DNS tweak again, *Revert* went back to the older setting. And if you applied it on Wi-Fi and reverted while the network cable was in, the Wi-Fi adapter kept the DNS provider. Both fixed. If Windows refuses the change, the app now says so and remembers your old servers for the next try.
+- **Laptops: your own battery settings stay** — reverting a power tweak also reset the value for battery operation, which these tweaks haven't touched since 1.2.8. Now it is only reset where 1.2.7 or older had changed it.
+- **BIOS Guide** — recognizes the Ryzen 9 9950X3D2. With "Info: DE" the notes on what was detected, the status texts and the hints are German too.
+- **Video memory with older graphics drivers** — drivers that store the amount as binary data were ignored, so the app could show a wrong amount.
+- **Startup Manager** — an entry with square brackets or a star in its name shows the right status.
+- **Services Manager** — says how many services could not be changed instead of only "done".
+- **Info: DE / EN** — switches the remaining tooltips as well; "no reboot needed" next to *Revert all* was wrong for some tweaks and now says that some changes only show after a restart.
+- **Small things** — Startup and Services Manager can't be opened while tweaks are being applied; the live monitor counts Mbps in millions, like your provider does.
+
+<details>
+<summary><b>Development log — 1.3.2</b></summary>
+
+- **DNS** — the servers are recorded and saved before anything is changed. An existing record is replaced when the adapter now holds servers that are not from one of the providers. The revert goes by the recorded adapters, connected or not; a failed adapter keeps its record.
+- **Battery values** — read with `powercfg /QH`; only the exact values that 1.2.7 and older wrote are reset to the plan's default.
+- **Video memory** — a byte array that passes through a PowerShell function arrives as a plain object array, so the old type check never matched.
+- **Tests** — new scenarios: DNS changed by hand between two *Apply*, applied on Wi-Fi and reverted on the cable, a refused DNS change; own and left-over battery values; video memory as binary data; a startup entry with brackets in its name; the new processors; German notes in the BIOS Guide. Both test PCs, the unit tests and the offscreen app test pass; the real system unchanged.
+
+</details>
+
+---
+
 ## [1.3.1] — 2026-12-03
 
 A clean-up release after a fourth audit: GameOptimizerPro sticks to Windows itself. 105 tweaks, presets 17 / 66 / 82.

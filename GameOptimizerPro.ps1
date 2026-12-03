@@ -9,7 +9,7 @@
 .AUTHOR
     FloDePin
 .VERSION
-    1.3.1
+    1.3.2
 #>
 
 $ErrorActionPreference = "Continue"
@@ -19,7 +19,7 @@ $ErrorActionPreference = "Continue"
 # startup/close log lines all derive from this, so a version bump only needs
 # to change this ONE value (keep it in sync with the .VERSION block above).
 # -----------------------------------------
-$Script:AppVersion = "1.3.1"
+$Script:AppVersion = "1.3.2"
 
 # --- STARTUP LOG (mehrere Orte) ---
 $logPaths = @(
@@ -267,7 +267,7 @@ function Select-PrimaryGpu($Ctrls) {
             $key = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\$drv"
             $q = Get-RegVal $key 'HardwareInformation.qwMemorySize'
             if ($null -eq $q) { $q = Get-RegVal $key 'HardwareInformation.MemorySize' }   # older drivers
-            if ($q -is [byte[]]) { $q = if ($q.Length -ge 8) { [BitConverter]::ToInt64($q, 0) } elseif ($q.Length -ge 4) { [BitConverter]::ToUInt32($q, 0) } else { 0 } }
+            if ($q -is [array]) { $q = [byte[]]$q; $q = if ($q.Length -ge 8) { [BitConverter]::ToInt64($q, 0) } elseif ($q.Length -ge 4) { [BitConverter]::ToUInt32($q, 0) } else { 0 } }
             try { $mem = [int64]$q } catch { $mem = 0L }
         }
         if ($mem -le 0) { try { $mem = [int64]$vc.AdapterRAM } catch { $mem = 0L } }   # WMI value, capped at 4 GB
@@ -356,15 +356,20 @@ function Set-ProviderDns([string]$Provider, [string[]]$Servers) {
     $ok = 0; $fail = 0
     # The adapters the status check looks at: the physical ones when there are any. A VPN,
     # Hyper-V or WSL adapter keeps its own DNS (company and VPN names resolve through it).
-    foreach ($a in @(Get-UpAdapters)) {
-        # remember the adapter's own setting once -- not again when switching between the two
-        # providers: automatic (empty) or any list with a server of its own (Pi-hole, router,
-        # 1.1.1.1 next to a Pi-hole). A list of provider servers only came from a provider tweak.
+    $adapters = @(Get-UpAdapters)
+    foreach ($a in $adapters) {
+        # remember the adapter's own setting, before anything changes: automatic (empty) or any
+        # list with a server of its own (Pi-hole, router, 1.1.1.1 next to a Pi-hole). A list of
+        # provider servers only came from a provider tweak -- then the record made before it stays.
+        # 1.3.2: an older record is replaced (DNS changed by hand since then) -- until 1.3.1 the
+        # first one stayed for good and the revert brought back a setting from back then.
         $g = "$($a.InterfaceGuid)"
-        if ($g -and -not $orig.ContainsKey($g)) {
-            $st = @(Get-StaticDns $g)
-            if (-not $st.Count -or @($st | Where-Object { (Get-ProviderDns) -notcontains $_ }).Count) { $orig[$g] = $st; $changed = $true }
-        }
+        if (-not $g) { continue }
+        $st = @(Get-StaticDns $g)
+        if (-not $st.Count -or @($st | Where-Object { (Get-ProviderDns) -notcontains $_ }).Count) { $orig[$g] = $st; $changed = $true }
+    }
+    if ($changed) { Save-DnsOriginal $orig }
+    foreach ($a in $adapters) {
         try {
             Set-DnsClientServerAddress -InterfaceIndex $a.InterfaceIndex -ServerAddresses $Servers -ErrorAction Stop
             $ok++
@@ -373,7 +378,6 @@ function Set-ProviderDns([string]$Provider, [string[]]$Servers) {
             Write-Log "WARNING: DNS ($Provider) failed on '$($a.Name)': $_"
         }
     }
-    if ($changed) { Save-DnsOriginal $orig }
     Write-Log "DNS set to $Provider (IPv4 + IPv6) -- $ok adapter(s) OK, $fail failed"
 }
 
@@ -382,20 +386,27 @@ function Set-ProviderDns([string]$Provider, [string[]]$Servers) {
 # next to the provider's (Pi-hole, router, company network) is left exactly as it is.
 function Reset-ProviderDns([string]$Provider, [string[]]$Servers) {
     $orig = Read-DnsOriginal
-    $n = 0; $kept = 0; $auto = 0
+    $n = 0; $kept = 0; $auto = 0; $fail = 0
     # 1.2.8: the adapters the Apply and the status check look at (the physical ones), plus any
     # adapter the Apply recorded -- a VPN / WARP adapter with 1.1.1.1 of its own is left alone
-    # (WMI not answering: every connected adapter, as until 1.2.7)
+    # (WMI not answering: every connected adapter, as until 1.2.7). 1.3.2: a recorded adapter
+    # counts even when it isn't connected right now (Wi-Fi while the cable is in).
     $scope = @(); try { $scope = @(Get-UpAdapters | ForEach-Object { [int]$_.InterfaceIndex }) } catch { }
-    foreach ($a in @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "Up" })) {
+    foreach ($a in @(Get-NetAdapter -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq "Up" -or $orig.ContainsKey("$($_.InterfaceGuid)") })) {
         $g = "$($a.InterfaceGuid)"
         if ($scope.Count -and $scope -notcontains [int]$a.InterfaceIndex -and -not ($g -and $orig.ContainsKey($g))) { continue }
         $cur = @(Get-DnsClientServerAddress -InterfaceIndex $a.InterfaceIndex -ErrorAction SilentlyContinue | ForEach-Object { $_.ServerAddresses })
         if (-not @($cur | Where-Object { $Servers -contains $_ }).Count) { continue }
         if (@($cur | Where-Object { $Servers -notcontains $_ }).Count) { $kept++; Write-Log "Revert: '$($a.Name)' also uses DNS servers of its own -- left as it is"; continue }
         $back = @(if ($g -and $orig.ContainsKey($g)) { $orig[$g] })
-        Set-DnsClientServerAddress -InterfaceIndex $a.InterfaceIndex -ResetServerAddresses -ErrorAction SilentlyContinue
-        if ($back.Count) { Set-DnsClientServerAddress -InterfaceIndex $a.InterfaceIndex -ServerAddresses $back -ErrorAction SilentlyContinue } else { $auto++ }
+        try {
+            Set-DnsClientServerAddress -InterfaceIndex $a.InterfaceIndex -ResetServerAddresses -ErrorAction Stop
+            if ($back.Count) { Set-DnsClientServerAddress -InterfaceIndex $a.InterfaceIndex -ServerAddresses $back -ErrorAction Stop } else { $auto++ }
+        } catch {   # its record stays for the next try
+            if ($a.Status -eq "Up") { $fail++ }
+            Write-Log "WARNING: DNS revert failed on '$($a.Name)': $_"
+            continue
+        }
         if ($g) { $orig.Remove($g) }
         $n++
     }
@@ -405,6 +416,7 @@ function Reset-ProviderDns([string]$Provider, [string[]]$Servers) {
         Clear-DnsClientCache -ErrorAction SilentlyContinue
     }
     Write-Log "Revert: $Provider DNS -- $n adapter(s) back to their previous DNS ($auto automatic), $kept with servers of their own left alone"
+    if ($fail) { throw "the DNS servers of $fail adapter(s) could not be set back" }
 }
 
 # One status pass (start, Verify, after Apply / Revert, snapshot): what several checks read --
@@ -1132,6 +1144,8 @@ function Test-UltimatePlan([string]$Guid) {
 # disk sleep, a 5 % CPU minimum on High performance. A plan Windows has no defaults for gets
 # High performance's when it is an Ultimate copy, Balanced's otherwise. The four timeouts
 # the "Ultimate Performance Plan" tweak sets to "never" on its own plan are left to it.
+# 1.3.2: with a battery the tweaks only change the "plugged in" value, so the battery value is set
+# back only where it still holds what 1.2.7 or older wrote there -- the user's own one stays.
 function Reset-PowerSetting([string]$Sub, [string]$Setting) {
     $def  = "HKLM:\SYSTEM\CurrentControlSet\Control\Power\PowerSettings\$Sub\$Setting\DefaultPowerSchemeValues"
     $bal  = '381b4222-f694-41f0-9685-ff5bb260df2e'; $high = '8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c'
@@ -1150,6 +1164,12 @@ function Reset-PowerSetting([string]$Sub, [string]$Setting) {
         'bc5038f7-23e0-4960-96da-33abaf5935ec' { @(100, 100) }    # maximum processor state
         default { throw "no Windows default known for power setting $Setting" }
     }
+    $battery = Test-HasBattery
+    $oldDc = switch ($Setting) {
+        '3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e' { 300 }
+        { $_ -in '893dee8e-2bef-41e0-89c6-b55d0929964c', 'bc5038f7-23e0-4960-96da-33abaf5935ec' } { 100 }
+        default { 0 }
+    }
     $n = 0
     foreach ($g in (Get-PowerSchemeGuids)) {
         if ($ult -and $g -eq $ult -and $ultOwned -contains $Setting) { continue }
@@ -1157,6 +1177,11 @@ function Reset-PowerSetting([string]$Sub, [string]$Setting) {
         $ac = Get-RegVal "$def\$src" 'ACSettingIndex'; $dc = Get-RegVal "$def\$src" 'DCSettingIndex'
         if ($null -eq $ac) { $ac = $fb[0] }; if ($null -eq $dc) { $dc = $fb[1] }
         powercfg /SETACVALUEINDEX $g $Sub $Setting $ac 2>$null | Out-Null
+        if ($battery) {
+            # the last hex value of the output is the battery one (see Get-PowerValueAC)
+            $hex = @(powercfg /QH $g $Sub $Setting 2>$null | ForEach-Object { if ($_ -match '0x([0-9a-fA-F]{8})') { $matches[1] } })
+            if ($hex.Count -lt 2 -or [Convert]::ToInt64($hex[-1], 16) -ne $oldDc) { $n++; continue }
+        }
         powercfg /SETDCVALUEINDEX $g $Sub $Setting $dc 2>$null | Out-Null
         $n++
     }
@@ -1580,7 +1605,7 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Optimize Visual Effects (Performance Mode)"
-        Desc     = "Schaltet die Windows-Animationen und visuellen Effekte aus wie 'Fuer optimale Leistung anpassen' (Systemeigenschaften > Leistungsoptionen): Fenster-, Menü- und Taskleisten-Animationen, Ein- und Ausblenden, Schatten unter Fenstern und Mauszeiger, Fensterinhalt beim Ziehen, durchsichtiges Auswahlrechteck und Symbolschatten. Die Kantenglättung der Schrift (ClearType) bleibt an, damit Text scharf bleibt. Vollständig wirksam nach Ab- und wieder Anmelden. Windows reagiert dadurch spürbar direkter - besonders auf schwächeren Systemen."
+        Desc     = "Schaltet die Windows-Animationen und visuellen Effekte aus wie 'Für optimale Leistung anpassen' (Systemeigenschaften > Leistungsoptionen): Fenster-, Menü- und Taskleisten-Animationen, Ein- und Ausblenden, Schatten unter Fenstern und Mauszeiger, Fensterinhalt beim Ziehen, durchsichtiges Auswahlrechteck und Symbolschatten. Die Kantenglättung der Schrift (ClearType) bleibt an, damit Text scharf bleibt. Vollständig wirksam nach Ab- und wieder Anmelden. Windows reagiert dadurch spürbar direkter - besonders auf schwächeren Systemen."
         Category = "Windows"
         Group    = "Performance"
         Action   = {
@@ -2229,7 +2254,7 @@ $AllTweaks = @(
     # == RAM & STORAGE / SSD ==============================================
     [PSCustomObject]@{
         Name     = "Enable SSD TRIM"
-        Desc     = "Aktiviert TRIM für alle angeschlossenen SSDs. TRIM informiert die SSD über nicht mehr benötigte Datenblöcke - haelt die SSD-Performance langfristig auf hohem Niveau und verlängert die Lebensdauer."
+        Desc     = "Aktiviert TRIM für alle angeschlossenen SSDs. TRIM informiert die SSD über nicht mehr benötigte Datenblöcke - hält die SSD-Performance langfristig auf hohem Niveau und verlängert die Lebensdauer."
         Category = "RAM & Storage"
         Group    = "SSD & NVMe"
         Action   = {
@@ -4197,7 +4222,7 @@ Set-Splash "Building the interface ..." 22
                                 <Ellipse Width="7" Height="7" Stroke="#4f5a69" StrokeThickness="1.4" Margin="0,0,5,0"/>
                                 <TextBlock Text="inactive" FontSize="11.5" Foreground="#7d8896" Margin="0,0,16,0"/>
                                 <Ellipse Width="7" Height="7" Fill="#4f5a69" Margin="0,0,5,0"/>
-                                <TextBlock Text="one-time / n/a" FontSize="11.5" Foreground="#7d8896" ToolTip="Grey: one-time actions (nothing lasting to check) and tweaks that don't apply to this PC, e.g. AMD tweaks on an NVIDIA card"/>
+                                <TextBlock Name="LegendGrey" Text="one-time / n/a" FontSize="11.5" Foreground="#7d8896" ToolTip="Grey: one-time actions (nothing lasting to check) and tweaks that don't apply to this PC, e.g. for a network adapter without that setting"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                                 <TextBlock Name="CountsText" FontSize="11.5" Foreground="#b3bdcb" Margin="0,0,16,0" VerticalAlignment="Center"/>
@@ -4235,7 +4260,7 @@ Set-Splash "Building the interface ..." 22
                         <Border Width="3" CornerRadius="2" Background="#f59e0b" Margin="0,2,16,2"/>
                         <StackPanel Grid.Column="1">
                             <TextBlock Text="BIOS Guide" FontSize="26" FontWeight="SemiBold" Foreground="#e6edf3"/>
-                            <TextBlock Text="Every platform with the BIOS settings that matter and the menu path for your board maker -- yours is detected and pre-selected. Read-only: you set everything in the BIOS yourself."
+                            <TextBlock Name="BiosSub" Text="Every platform with the BIOS settings that matter and the menu path for your board maker -- yours is detected and pre-selected. Read-only: you set everything in the BIOS yourself."
                                        FontSize="12.5" Foreground="#7d8896" Margin="0,3,0,0" TextWrapping="Wrap"/>
                         </StackPanel>
                         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
@@ -4757,7 +4782,7 @@ function Apply-TweakFilter {
 }
 
 # Grey dots are two different things: one-time actions (nothing lasting to check) and
-# checks without an answer on this PC (AMD tweaks on an NVIDIA card, no NVMe drive,
+# checks without an answer on this PC (a network adapter without that setting, no NVMe drive,
 # no adapter offering EEE ...). Counted separately so neither is called the other.
 function Get-StateCounts {
     $c = @{ Active = 0; Inactive = 0; OneTime = 0; NA = 0 }
@@ -5215,7 +5240,7 @@ function BS-Pbo([string]$Kind) {
     $t = @{
         zen5     = @('Enabled (PBO limits: Motherboard)', 'moderate', 'medium',
                      'Lets the CPU draw more power and boost higher for longer. Usually 1-3 % in games, more in multi-core loads -- but warmer. Worth it with a good cooler; together with the Curve Optimizer it gains the most.',
-                     'Laesst die CPU mehr Strom ziehen und länger hoch boosten. In Spielen meist 1-3 %, in Mehrkern-Last mehr -- dafür wärmer. Mit einem guten Kühler sinnvoll; zusammen mit dem Curve Optimizer bringt es am meisten.')
+                     'Lässt die CPU mehr Strom ziehen und länger hoch boosten. In Spielen meist 1-3 %, in Mehrkern-Last mehr -- dafür wärmer. Mit einem guten Kühler sinnvoll; zusammen mit dem Curve Optimizer bringt es am meisten.')
         zen5_x3d = @('Enabled (+ up to +200 MHz Boost Override)', 'moderate', 'medium',
                      'Unlike the 7000X3D, the 9000X3D are unlocked: PBO with Curve Optimizer and up to +200 MHz Boost Override is allowed. Keep an eye on temperatures (the cache now sits under the cores, so cooling is better than on Zen 4).',
                      'Die 9000X3D sind -- anders als die 7000X3D -- offen: PBO mit Curve Optimizer und bis zu +200 MHz Boost Override ist erlaubt. Temperaturen im Blick behalten (der Cache sitzt jetzt unter den Kernen, die Kühlung ist dadurch besser als bei Zen 4).')
@@ -5224,7 +5249,7 @@ function BS-Pbo([string]$Kind) {
                      'Bei den 7000X3D sind Takt und Leistungsgrenzen gesperrt -- PBO wirkt nur über den Curve Optimizer (negativ = weniger Spannung -> mehr Boost bei gleicher Temperatur).')
         zen4     = @('Enabled', 'moderate', 'medium',
                      'More boost under load; little in games, clearly more in multi-core loads. Ryzen 7000 quickly reaches 95 C -- that is by design, but with the Curve Optimizer the CPU stays cooler.',
-                     'Mehr Boost unter Last; in Spielen wenig, in Mehrkern-Last deutlich. Ryzen 7000 wird schnell 95 Grad heiß -- das ist bei ihnen gewollt, aber mit Curve Optimizer bleibt die CPU kuehler.')
+                     'Mehr Boost unter Last; in Spielen wenig, in Mehrkern-Last deutlich. Ryzen 7000 wird schnell 95 Grad heiß -- das ist bei ihnen gewollt, aber mit Curve Optimizer bleibt die CPU kühler.')
         zen3     = @('Enabled', 'moderate', 'medium',
                      'More boost under load. Together with a negative Curve Optimizer the best lever on Ryzen 5000.',
                      'Mehr Boost unter Last. Zusammen mit einem negativen Curve Optimizer der beste Hebel bei Ryzen 5000.')
@@ -5315,7 +5340,7 @@ function BS-Mce {
     New-BiosSetting -Key 'mce' -Cat 'CPU' -Name 'Multi-Core Enhancement' -Rec 'Auto (performance) -- if too hot: Disabled' -Def 'Auto / Enabled' `
         -Path 'OC menu -> Multi-Core Enhancement' `
         -Expl "Runs all cores at the single-core turbo (outside Intel's spec). A few percent more performance, but clearly more heat -- with a weak cooler choose Disabled." `
-        -ExplDE 'Laesst alle Kerne mit dem Einkern-Turbo laufen (außerhalb von Intels Vorgabe). Ein paar Prozent mehr Leistung, dafür deutlich mehr Wärme -- mit schwachem Kühler Disabled wählen.' `
+        -ExplDE 'Lässt alle Kerne mit dem Einkern-Turbo laufen (außerhalb von Intels Vorgabe). Ein paar Prozent mehr Leistung, dafür deutlich mehr Wärme -- mit schwachem Kühler Disabled wählen.' `
         -Risk 'moderate' -Impact 'low' -Paths @{
             asus = 'Ai Tweaker -> ASUS MultiCore Enhancement'
             msi = 'OC -> Enhanced Turbo'
@@ -5351,7 +5376,7 @@ function New-BiosProfile([string]$Id, [string]$Name, [string]$Short, [string]$Cp
 $amCO1 = 'Lowers temperature and raises boost.'; $amCO1DE = 'Senkt Temperatur und hebt den Boost.'
 $am4Rebar = 'AM4 needs a BIOS from 2021 or newer for this.'; $am4RebarDE = 'AM4 braucht dafür ein BIOS von 2021 oder neuer.'
 $Script:BiosProfiles = @(
-    (New-BiosProfile 'am5_zen5_x3d' 'AMD Ryzen 9000X3D (Zen 5 + 3D V-Cache) -- AM5' 'Ryzen 9000X3D' 'Ryzen 7 9800X3D, Ryzen 9 9900X3D, 9950X3D' 'AM5 -- X870E / X870 / B850 / B840 / X670E / X670 / B650 / A620' 'amd' `
+    (New-BiosProfile 'am5_zen5_x3d' 'AMD Ryzen 9000X3D (Zen 5 + 3D V-Cache) -- AM5' 'Ryzen 9000X3D' 'Ryzen 7 9800X3D / 9850X3D, Ryzen 9 9900X3D, 9950X3D, 9950X3D2' 'AM5 -- X870E / X870 / B850 / B840 / X670E / X670 / B650 / A620' 'amd' `
         (@((BS-Pbo 'zen5_x3d'), (BS-CurveOptimizer 'All Cores, Negative 15-25' 'Most 9800X3D handle -15 to -25; less voltage = more boost at the same temperature.' 'Die meisten 9800X3D vertragen -15 bis -25; weniger Spannung = mehr Boost bei gleicher Temperatur.'), (BS-CppcX3d)) + (BS-Am5Base 'zen5')) `
         'The best gaming CPU family -- the 3D cache does most of the work. Enabling EXPO is a must, PBO / Curve Optimizer are fine-tuning.' 'Die beste Gaming-CPU-Familie -- der 3D-Cache macht den größten Teil der Arbeit. EXPO aktivieren ist Pflicht, PBO/Curve Optimizer sind Feinschliff.'),
     (New-BiosProfile 'am5_zen5' 'AMD Ryzen 9000 (Zen 5) -- AM5' 'Ryzen 9000' 'Ryzen 5 9600(X), Ryzen 7 9700X, Ryzen 9 9900X, 9950X' 'AM5 -- X870E / X870 / B850 / B840 / X670E / X670 / B650 / A620' 'amd' `
@@ -5372,7 +5397,7 @@ $Script:BiosProfiles = @(
           (BS-Fclk '1800 MHz (with DDR4-3600)' '1:1 with the RAM: DDR4-3600 -> FCLK 1800, DDR4-3800 -> 1900.' '1:1 mit dem RAM: DDR4-3600 -> FCLK 1800, DDR4-3800 -> 1900.'),
           (BS-CurveOptimizer 'only if offered: All Cores, Negative 15-30' 'The 5000X3D are locked; newer BIOS versions (AGESA 1.2.0.8+) partly offer the Curve Optimizer, MSI calls it Kombo Strike (OC menu, level 1-3).' "Die 5000X3D sind gesperrt; neuere BIOS (AGESA 1.2.0.8+) bieten den Curve Optimizer teils an, MSI nennt es 'Kombo Strike' (OC-Menü, Stufe 1-3)."),
           (BS-Rebar 'amd' $am4Rebar $am4RebarDE), (BS-PcieGpu), (BS-Csm), (BS-SecureBoot),
-          (BS-BiosUpdate 'For 5000X3D on older boards a BIOS update is mandatory (AGESA 1.2.0.x).' 'Fuer 5000X3D auf älteren Boards ist ein BIOS-Update Pflicht (AGESA 1.2.0.x).'), (BS-AutoInstall)) `
+          (BS-BiosUpdate 'For 5000X3D on older boards a BIOS update is mandatory (AGESA 1.2.0.x).' 'Für 5000X3D auf älteren Boards ist ein BIOS-Update Pflicht (AGESA 1.2.0.x).'), (BS-AutoInstall)) `
         'PBO and clock overclocking are locked on the 5000X3D -- EXPO/XMP and FCLK 1:1 are the most important points.' 'PBO und Takt-Übertaktung sind bei den 5000X3D gesperrt -- EXPO/XMP und FCLK 1:1 sind die wichtigsten Punkte.'),
     (New-BiosProfile 'am4_zen3' 'AMD Ryzen 5000 (Zen 3) -- AM4' 'Ryzen 5000' 'Ryzen 5 5500 / 5600(X), Ryzen 7 5700X / 5800X, Ryzen 9 5900X / 5950X' 'AM4 -- X570 / B550 / X470 / B450 / A520' 'amd' `
         @((BS-MemoryProfile 'amd' 'DDR4' 'DDR4-3600 CL16 is the sweet spot'),
@@ -5394,7 +5419,7 @@ $Script:BiosProfiles = @(
           (BS-Pbo 'zen2'),
           (BS-Rebar 'amd' 'Ryzen 3000 supports it since 2021 on 400/500-series boards -- BIOS update required.' 'Ryzen 3000 unterstützt es seit 2021 auf 400er/500er-Boards -- BIOS-Update nötig.'),
           (BS-PcieGpu), (BS-Csm), (BS-SecureBoot),
-          (BS-BiosUpdate 'Resizable BAR and the Windows 11 TPM need a BIOS from 2021 or newer.' 'Fuer Resizable BAR und Windows-11-TPM ist ein BIOS ab 2021 nötig.'), (BS-AutoInstall))),
+          (BS-BiosUpdate 'Resizable BAR and the Windows 11 TPM need a BIOS from 2021 or newer.' 'Für Resizable BAR und Windows-11-TPM ist ein BIOS ab 2021 nötig.'), (BS-AutoInstall))),
     (New-BiosProfile 'am4_zen1' 'AMD Ryzen 1000 / 2000 (Zen / Zen+) -- AM4' 'Ryzen 1000 / 2000' 'Ryzen 5 1600 / 2600, Ryzen 7 1700 / 2700X' 'AM4 -- X470 / B450 / X370 / B350' 'amd' `
         @((BS-MemoryProfile 'amd' 'DDR4' 'DDR4-3200 (Zen+: often 3466)' 'Zen/Zen+ are picky with RAM -- if the profile does not work, lower the speed one step.' 'Zen/Zen+ sind beim RAM wählerisch -- klappt das Profil nicht, den Takt eine Stufe senken.'),
           (BS-PcieGpu), (BS-Csm), (BS-SecureBoot),
@@ -5407,7 +5432,7 @@ $Script:BiosProfiles = @(
           (BS-AutoInstall)) `
         'Core Ultra 200S have no Hyper-Threading. Keep Windows up to date -- the performance fixes came together with Windows updates.' 'Core Ultra 200S haben kein Hyper-Threading. Windows aktuell halten -- die Leistungs-Fixes kamen zusammen mit Windows-Updates.'),
     (New-BiosProfile 'lga1700_rpl' 'Intel Core 13th / 14th gen (Raptor Lake) -- LGA1700' 'Core 13th / 14th gen' 'Core i5-13400 - 14600K, Core i7-13700K / 14700K, Core i9-13900K / 14900K' 'LGA1700 -- Z790 / B760 / H770 / Z690 / B660' 'intel' `
-        @((BS-BiosUpdate 'VERY IMPORTANT: BIOS with microcode 0x12F (or newer) -- fixes the Vmin Shift that can make 13th/14th gen CPUs (especially i7/i9) permanently unstable. Do not keep using older BIOS versions.' "SEHR WICHTIG: BIOS mit Microcode 0x12F (oder neuer) -- behebt den 'Vmin Shift', der 13./14.-Gen-CPUs (vor allem i7/i9) dauerhaft instabil machen kann. Aeltere BIOS-Versionen nicht weiter verwenden." 'safe' 'high'),
+        @((BS-BiosUpdate 'VERY IMPORTANT: BIOS with microcode 0x12F (or newer) -- fixes the Vmin Shift that can make 13th/14th gen CPUs (especially i7/i9) permanently unstable. Do not keep using older BIOS versions.' "SEHR WICHTIG: BIOS mit Microcode 0x12F (oder neuer) -- behebt den 'Vmin Shift', der 13./14.-Gen-CPUs (vor allem i7/i9) dauerhaft instabil machen kann. Ältere BIOS-Versionen nicht weiter verwenden." 'safe' 'high'),
           (BS-IntelDefault 'rpl'),
           (BS-MemoryProfile 'intel' 'DDR5' 'DDR5-6000 to -7200 (DDR4 boards: DDR4-3600)'),
           (BS-ECores), (BS-Rebar 'intel'), (BS-PcieGpu), (BS-Csm), (BS-SecureBoot), (BS-AutoInstall)) `
@@ -5422,7 +5447,7 @@ $Script:BiosProfiles = @(
           (BS-Mce),
           (BS-Rebar 'intel' 'Officially from 11th gen on 500-series boards; many Z490 boards added it for 10th gen via BIOS update.' 'Offiziell ab 11. Gen auf 500er-Boards; viele Z490-Boards haben es per BIOS-Update für 10. Gen nachgereicht.'),
           (BS-PcieGpu), (BS-Csm), (BS-SecureBoot),
-          (BS-BiosUpdate 'Resizable BAR and the Windows 11 TPM need a BIOS from 2021 or newer.' 'Fuer Resizable BAR und Windows-11-TPM ist ein BIOS ab 2021 nötig.'), (BS-AutoInstall))),
+          (BS-BiosUpdate 'Resizable BAR and the Windows 11 TPM need a BIOS from 2021 or newer.' 'Für Resizable BAR und Windows-11-TPM ist ein BIOS ab 2021 nötig.'), (BS-AutoInstall))),
     (New-BiosProfile 'lga1151' 'Intel Core 8th / 9th gen (Coffee Lake) -- LGA1151' 'Core 8th / 9th gen' 'Core i5-8400 - 9600K, Core i7-8700K / 9700K, Core i9-9900K' 'LGA1151 v2 -- Z390 / Z370 / B365 / B360 / H370' 'intel' `
         @((BS-MemoryProfile 'intel' 'DDR4' 'DDR4-3200'), (BS-Mce), (BS-PcieGpu), (BS-Csm), (BS-SecureBoot),
           (BS-BiosUpdate 'Newer BIOS versions contain security microcode and partly Resizable BAR (only some Z390 boards, unofficial).' 'Neuere BIOS-Versionen enthalten Sicherheits-Microcode und teils Resizable BAR (nur manche Z390-Boards, inoffiziell).'), (BS-AutoInstall)) `
@@ -5439,13 +5464,13 @@ $Script:BiosProfiles = @(
 # -- Matching (CPU name -> profile id, board manufacturer -> vendor key) --------
 function Get-BiosProfileId([string]$CpuName) {
     $c = ((($CpuName -replace '\(TM\)', ' ' -replace '\(R\)', ' ').ToUpper()) -split '\s+' | Where-Object { $_ }) -join ' '
-    if ($c -notmatch 'THREADRIPPER' -and $c -match 'RYZEN\s+(?:\d\s+)?(?:PRO\s+)?(\d{4})(X3D|XT|X|GT|GE|G|F|E)?\b') {
+    if ($c -notmatch 'THREADRIPPER' -and $c -match 'RYZEN\s+(?:\d\s+)?(?:PRO\s+)?(\d{4})(X3D2?|XT|X|GT|GE|G|F|E)?\b') {
         # mobile Ryzen ("7840HS", "5600H") never matches: no word boundary after the digits.
         # GT = the 2024 AM4 APU refresh (5600GT / 5500GT).
         $num = [int]$matches[1]; $suf = "$($matches[2])"; $series = [math]::Floor($num / 1000)
         $apu = $suf -in @('G', 'GE', 'GT')
         switch ($series) {
-            9 { return $(if ($suf -eq 'X3D') { 'am5_zen5_x3d' } else { 'am5_zen5' }) }
+            9 { return $(if ($suf -like 'X3D*') { 'am5_zen5_x3d' } else { 'am5_zen5' }) }
             8 { return 'am5_apu' }
             7 { return $(if ($suf -eq 'X3D') { 'am5_zen4_x3d' } else { 'am5_zen4' }) }
             5 { if ($suf -eq 'X3D') { return 'am4_zen3_x3d' }; return $(if ($apu) { 'am4_apu' } else { 'am4_zen3' }) }
@@ -5502,16 +5527,16 @@ function Get-BiosDetection {
         $jedec = @{ DDR3 = @(800, 1066, 1333, 1600); DDR4 = @(1600, 1866, 2133, 2400, 2666, 2933, 3200); DDR5 = @(3200, 3600, 4000, 4400, 4800, 5200, 5600) }[$ddr]
         $top = $jedec[-1]
         $isJedec = @($jedec | Where-Object { [math]::Abs($_ - $speed) -le 2 }).Count -gt 0
-        if ($speed -gt $top + 2) { $r['expo_xmp'] = @{ Active = $true; Note = "RAM runs at $ddr-$speed -- above the JEDEC base clock, the profile is active" } }
-        elseif ($speed -gt 0 -and -not $isJedec) { $r['expo_xmp'] = @{ Active = $true; Note = "RAM runs at $ddr-$speed -- not a JEDEC base clock, so the profile is active" } }
-        elseif ($speed -gt 0 -and $speed -lt $top - 2) { $r['expo_xmp'] = @{ Active = $false; Note = "RAM only runs at $ddr-$speed (base clock) -- enable the profile in the BIOS" } }
+        if ($speed -gt $top + 2) { $r['expo_xmp'] = @{ Active = $true; Note = "RAM runs at $ddr-$speed -- above the JEDEC base clock, the profile is active"; NoteDE = "RAM läuft mit $ddr-$speed -- über dem JEDEC-Standardtakt, das Profil ist aktiv" } }
+        elseif ($speed -gt 0 -and -not $isJedec) { $r['expo_xmp'] = @{ Active = $true; Note = "RAM runs at $ddr-$speed -- not a JEDEC base clock, so the profile is active"; NoteDE = "RAM läuft mit $ddr-$speed -- kein JEDEC-Standardtakt, also ist das Profil aktiv" } }
+        elseif ($speed -gt 0 -and $speed -lt $top - 2) { $r['expo_xmp'] = @{ Active = $false; Note = "RAM only runs at $ddr-$speed (base clock) -- enable the profile in the BIOS"; NoteDE = "RAM läuft nur mit $ddr-$speed (Standardtakt) -- Profil im BIOS einschalten" } }
     } catch { }
     $fw = "$env:firmware_type".ToLower()
     $sb = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name UEFISecureBootEnabled -ErrorAction SilentlyContinue).UEFISecureBootEnabled
-    if ($null -ne $sb) { $r['secure_boot'] = @{ Active = ("$sb" -eq '1'); Note = $(if ("$sb" -eq '1') { 'Secure Boot is on' } else { 'Secure Boot is off' }) } }
-    elseif ($fw -eq 'legacy') { $r['secure_boot'] = @{ Active = $false; Note = 'Windows boots in legacy mode -- Secure Boot needs UEFI' } }
-    if ($fw -eq 'legacy') { $r['csm'] = @{ Active = $false; Note = 'Windows is installed in legacy mode -- only turn CSM off after converting Windows to UEFI (MBR2GPT)' } }
-    elseif ($fw -eq 'uefi' -and "$sb" -eq '1') { $r['csm'] = @{ Active = $true; Note = 'UEFI boot with Secure Boot -- CSM is definitely off' } }
+    if ($null -ne $sb) { $r['secure_boot'] = @{ Active = ("$sb" -eq '1'); Note = $(if ("$sb" -eq '1') { 'Secure Boot is on' } else { 'Secure Boot is off' }); NoteDE = $(if ("$sb" -eq '1') { 'Secure Boot ist an' } else { 'Secure Boot ist aus' }) } }
+    elseif ($fw -eq 'legacy') { $r['secure_boot'] = @{ Active = $false; Note = 'Windows boots in legacy mode -- Secure Boot needs UEFI'; NoteDE = 'Windows startet im Legacy-Modus -- Secure Boot braucht UEFI' } }
+    if ($fw -eq 'legacy') { $r['csm'] = @{ Active = $false; Note = 'Windows is installed in legacy mode -- only turn CSM off after converting Windows to UEFI (MBR2GPT)'; NoteDE = 'Windows ist im Legacy-Modus installiert -- CSM erst ausschalten, wenn Windows auf UEFI umgestellt ist (MBR2GPT)' } }
+    elseif ($fw -eq 'uefi' -and "$sb" -eq '1') { $r['csm'] = @{ Active = $true; Note = 'UEFI boot with Secure Boot -- CSM is definitely off'; NoteDE = 'UEFI-Start mit Secure Boot -- CSM ist sicher aus' } }
     if ($IsNVIDIA) {
         try {
             $smi = Get-Command nvidia-smi.exe -ErrorAction Stop
@@ -5523,8 +5548,8 @@ function Get-BiosDetection {
                 if ($line -match '^\s*Total\s*:\s*(\d+)\s*MiB') { if ($sect -eq 'bar1' -and $null -eq $bar1) { $bar1 = [int]$matches[1] } elseif ($sect -eq 'fb' -and $null -eq $fb) { $fb = [int]$matches[1] } }
             }
             if ($bar1) {
-                if ($bar1 -gt 512) { $r['rebar'] = @{ Active = $true; Note = "Resizable BAR is on -- the CPU sees $([math]::Round($bar1 / 1024)) GB of video memory at once" } }
-                else { $r['rebar'] = @{ Active = $false; Note = "Resizable BAR is off -- only a $bar1 MB window$(if ($fb) { " (video memory $([math]::Round($fb / 1024)) GB)" })" } }
+                if ($bar1 -gt 512) { $r['rebar'] = @{ Active = $true; Note = "Resizable BAR is on -- the CPU sees $([math]::Round($bar1 / 1024)) GB of video memory at once"; NoteDE = "Resizable BAR ist an -- die CPU sieht $([math]::Round($bar1 / 1024)) GB Grafikspeicher auf einmal" } }
+                else { $r['rebar'] = @{ Active = $false; Note = "Resizable BAR is off -- only a $bar1 MB window$(if ($fb) { " (video memory $([math]::Round($fb / 1024)) GB)" })"; NoteDE = "Resizable BAR ist aus -- nur ein Fenster von $bar1 MB$(if ($fb) { " (Grafikspeicher $([math]::Round($fb / 1024)) GB)" })" } }
             }
         } catch { }
     }
@@ -5625,7 +5650,7 @@ function Render-BiosPage {
     }
     $vend.Child = $vs; $top.Children.Add($vend) | Out-Null
     $top.Children.Add((New-Text "$($p.Name)$($Script:Mid)$($p.Cpus)$($Script:Mid)$($p.Platform)" 12.5 $U.TEXT2 'Normal' -Wrap -Margin 0, 12, 0, 0)) | Out-Null
-    if (-not $isMine) { $top.Children.Add((New-Text 'Not your detected platform -- shown for reference; the live status only applies to your own platform.' 12 $U.AMBER 'Normal' -Wrap -Margin 0, 4, 0, 0)) | Out-Null }
+    if (-not $isMine) { $top.Children.Add((New-Text (Select-Lang 'Not your detected platform -- shown for reference; the live status only applies to your own platform.' 'Nicht deine erkannte Plattform -- nur zum Nachlesen; der Live-Status gilt nur für deine eigene.') 12 $U.AMBER 'Normal' -Wrap -Margin 0, 4, 0, 0)) | Out-Null }
 
     $filt = New-HStack @() @(0, 12, 0, 0)
     $filt.Children.Add((New-Text 'Show:' 12 $U.DIM 'Normal' -Margin 0, 0, 8, 0)) | Out-Null
@@ -5644,7 +5669,7 @@ function Render-BiosPage {
         $leg.Children.Add($e) | Out-Null; $leg.Children.Add((New-Text $l[1] 11.5 $l[0] 'Normal' -Margin 0, 0, 14, 0)) | Out-Null
     }
     $top.Children.Add($leg) | Out-Null
-    $top.Children.Add((New-Text 'Menu names differ between BIOS versions -- the BIOS search (ASUS: F9, MSI: Ctrl+F, Gigabyte: Ctrl+F in Advanced Mode) finds a setting by its name.' 11.5 $U.DIM 'Normal' -Wrap -Margin 0, 8, 0, 0)) | Out-Null
+    $top.Children.Add((New-Text (Select-Lang 'Menu names differ between BIOS versions -- the BIOS search (ASUS: F9, MSI: Ctrl+F, Gigabyte: Ctrl+F in Advanced Mode) finds a setting by its name.' 'Die Menünamen unterscheiden sich je nach BIOS-Version -- die Suche im BIOS (ASUS: F9, MSI: Strg+F, Gigabyte: Strg+F im Advanced Mode) findet eine Einstellung über ihren Namen.') 11.5 $U.DIM 'Normal' -Wrap -Margin 0, 8, 0, 0)) | Out-Null
     $BiosPanel.Children.Add((New-Card $top)) | Out-Null
 
     $notes = if ($LangState.Current -eq 'DE' -and $p.NotesDE) { $p.NotesDE } else { $p.Notes }
@@ -5655,7 +5680,7 @@ function Render-BiosPage {
         $keys = @($p.Settings | Where-Object { $_.Detect } | ForEach-Object { $_.Detect } | Select-Object -Unique)
         $found = @($keys | Where-Object { $B.Results.ContainsKey($_) })
         $ok = @($found | Where-Object { $B.Results[$_].Active }).Count
-        $BiosDetectStatus.Text = if ($found.Count) { "$ok/$($found.Count) detectable settings already set" } else { '' }
+        $BiosDetectStatus.Text = if ($found.Count) { Select-Lang "$ok/$($found.Count) detectable settings already set" "$ok/$($found.Count) erkennbare Einstellungen schon gesetzt" } else { '' }
         $BiosDetectStatus.Foreground = Brush $(if ($found.Count -and $ok -eq $found.Count) { $U.GREEN } else { $U.AMBER })
     } elseif (-not $isMine) { $BiosDetectStatus.Text = '' }
 
@@ -5672,7 +5697,7 @@ function Render-BiosPage {
         $BiosPanel.Children.Add($grid) | Out-Null
     }
     if (-not $shown) {
-        $msg = if ($B.OnlyTodo) { 'All detectable settings are already set!' } else { 'No settings in the chosen areas.' }
+        $msg = if ($B.OnlyTodo) { Select-Lang 'All detectable settings are already set!' 'Alle erkennbaren Einstellungen sind schon gesetzt!' } else { Select-Lang 'No settings in the chosen areas.' 'Keine Einstellungen in den gewählten Bereichen.' }
         $BiosPanel.Children.Add((New-Text $msg 13 $(if ($B.OnlyTodo) { $U.GREEN } else { $U.DIM }) 'SemiBold' -Margin 4, 20, 0, 0)) | Out-Null
     }
 }
@@ -5681,8 +5706,8 @@ function New-BiosCard($S, [string]$Color, [bool]$IsMine) {
     $det = if ($S.Detect -and $IsMine) { $Script:Bios.Results[$S.Detect] } else { $null }
     if ($null -eq $det) {
         $stCol = '#6b7280'
-        $stTip = if ($IsMine -or -not $S.Detect) { 'Not detectable from Windows -- check in the BIOS' } else { 'Status only for your detected platform' }
-    } elseif ($det.Active) { $stCol = $U.GREEN; $stTip = $det.Note } else { $stCol = $U.ERR; $stTip = $det.Note }
+        $stTip = if ($IsMine -or -not $S.Detect) { Select-Lang 'Not detectable from Windows -- check in the BIOS' 'Aus Windows nicht erkennbar -- im BIOS nachsehen' } else { Select-Lang 'Status only for your detected platform' 'Status nur für deine erkannte Plattform' }
+    } elseif ($det.Active) { $stCol = $U.GREEN; $stTip = Select-Lang $det.Note $det.NoteDE } else { $stCol = $U.ERR; $stTip = Select-Lang $det.Note $det.NoteDE }
 
     $v = New-VStack @()
     $head = New-Object Windows.Controls.Grid
@@ -5719,7 +5744,7 @@ function New-BiosCard($S, [string]$Color, [bool]$IsMine) {
 }
 function Invoke-BiosDetect {
     $BtnBiosDetect.IsEnabled = $false
-    $BiosDetectStatus.Text = 'Reading system state ...'; $BiosDetectStatus.Foreground = Brush $Script:UI.DIM
+    $BiosDetectStatus.Text = Select-Lang 'Reading system state ...' 'Lese den Systemzustand ...'; $BiosDetectStatus.Foreground = Brush $Script:UI.DIM
     $Window.Dispatcher.Invoke([Action] {}, [System.Windows.Threading.DispatcherPriority]::Render)
     try { $Script:Bios.Results = Get-BiosDetection } catch { $Script:Bios.Results = @{} }
     $Script:BiosDetectDone = $true
@@ -6088,7 +6113,7 @@ function Build-DashboardPage {
                 }
                 $monData.Disk    = [math]::Min([double](Get-CimInstance Win32_PerfFormattedData_PerfDisk_PhysicalDisk -Filter "Name='_Total'" -ErrorAction SilentlyContinue).PercentDiskTime, 100)
                 $netBps          = (Get-CimInstance Win32_PerfFormattedData_Tcpip_NetworkInterface -ErrorAction SilentlyContinue | Measure-Object -Property BytesTotalPersec -Sum).Sum
-                $monData.NetMbps = [math]::Round(($netBps * 8 / 1MB), 1)
+                $monData.NetMbps = [math]::Round(($netBps * 8 / 1e6), 1)
                 $monData.Ready   = $true
             } catch { }
             # Sleep in short chunks so setting Run=$false stops the loop within ~100 ms
@@ -6314,7 +6339,7 @@ function Build-BackupsPage {
     Add-Grid2 $grid (& $mk 'System Restore' $U.GREEN 'A restore point is created before every Apply that removes apps; if System Protection is off, you are asked first. Removed apps also come back through the Microsoft Store. Everything else has its own revert and is in the registry backup.' @() $b3 -TextDE 'Vor jedem Apply, das Apps entfernt, wird ein Wiederherstellungspunkt erstellt; ist der Computerschutz aus, wirst du vorher gefragt. Entfernte Apps kommen auch über den Microsoft Store zurück. Alles andere hat einen eigenen Revert und steckt im Registry-Backup.')
     $b4 = New-Btn 'Revert all ...' $U.AMBER '#1a1205' 0xE7A7 -Bold
     $b4.Add_Click({ $BtnRevertAll.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent))) })
-    Add-Grid2 $grid (& $mk 'Revert all' $U.AMBER 'Sets every tweak GameOptimizerPro applied back to the Windows default -- no reboot needed. Settings you made yourself stay. Removed apps come back through the Microsoft Store or System Restore.' @() $b4 -TextDE 'Setzt jeden Tweak, den GameOptimizerPro angewendet hat, auf den Windows-Standard zurück -- ohne Neustart. Einstellungen, die du selbst gemacht hast, bleiben. Entfernte Apps kommen über den Microsoft Store oder die Systemwiederherstellung zurück.')
+    Add-Grid2 $grid (& $mk 'Revert all' $U.AMBER 'Sets every tweak GameOptimizerPro applied back to the Windows default -- without System Restore; some changes only show after a restart. Settings you made yourself stay. Removed apps come back through the Microsoft Store or System Restore.' @() $b4 -TextDE 'Setzt jeden Tweak, den GameOptimizerPro angewendet hat, auf den Windows-Standard zurück -- ohne Systemwiederherstellung; manche Änderungen wirken erst nach einem Neustart. Einstellungen, die du selbst gemacht hast, bleiben. Entfernte Apps kommen über den Microsoft Store oder die Systemwiederherstellung zurück.')
     Add-Grid2 $grid (& $mk 'Drift check' $U.WIN11 'After every Apply the active tweaks are recorded. At every start the tool checks whether a Windows update reset any of them and offers to re-apply them -- no background process, no autostart.' @(
         (New-Text "Baseline: $(Get-BaselineSummary)" 12 $U.DIM 'Normal' -Wrap -Margin 0, 8, 0, 0 -DE "Aufzeichnung: $(Get-BaselineSummary -DE)")) $null -TextDE 'Nach jedem Apply werden die aktiven Tweaks aufgezeichnet. Bei jedem Start prüft das Tool, ob ein Windows-Update welche davon zurückgesetzt hat, und bietet an, sie erneut anzuwenden -- kein Hintergrundprozess, kein Autostart.')
     $BackupsPanel.Children.Add($grid) | Out-Null
@@ -6427,6 +6452,16 @@ function Register-ClosureFunctions {
 }
 Register-ClosureFunctions
 Set-Expl ($Window.FindName("TweaksSub")) "Every tweak can be undone$($Script:Mid)live status where Windows reports it" "Jeder Tweak lässt sich rückgängig machen$($Script:Mid)Live-Status, wo Windows ihn meldet"
+Set-Expl ($Window.FindName("BiosSub")) "Every platform with the BIOS settings that matter and the menu path for your board maker -- yours is detected and pre-selected. Read-only: you set everything in the BIOS yourself." "Jede Plattform mit den BIOS-Einstellungen, auf die es ankommt, und dem Menüpfad für deinen Board-Hersteller -- deine ist erkannt und vorausgewählt. Nur zum Lesen: Im BIOS stellst du alles selbst ein."
+foreach ($x in @(
+    @('LegendGrey', "Grey: one-time actions (nothing lasting to check) and tweaks that don't apply to this PC, e.g. for a network adapter without that setting", "Grau: einmalige Aktionen (nichts Dauerhaftes zu prüfen) und Tweaks, die auf diesen PC nicht zutreffen, z. B. für einen Netzwerkadapter ohne diese Einstellung"),
+    @('BtnVerify', 'Re-checks the live status of every tweak and ticks the ones that are already active', 'Prüft den Live-Status aller Tweaks neu und hakt die an, die schon aktiv sind'),
+    @('BtnRevertSel', 'Sets only the ticked tweaks back to the Windows default', 'Setzt nur die angehakten Tweaks auf den Windows-Standard zurück'),
+    @('BtnStartup', 'Opens the Startup Manager in its own window', 'Öffnet den Startup Manager in einem eigenen Fenster'),
+    @('BtnServices', 'Opens the Services Manager in its own window', 'Öffnet den Services Manager in einem eigenen Fenster'),
+    @('BtnLang', 'Switches the explanations between English and German. Names and buttons stay English.', 'Schaltet die Erklärungen zwischen Englisch und Deutsch um. Namen und Schaltflächen bleiben Englisch.'))) {
+    Set-Expl ($Window.FindName($x[0])) $x[1] $x[2] -ToolTip
+}
 
 Set-Splash "Building the dashboard ..." 88
 # The dashboard only shows things. If a part of it fails (an unexpected WMI answer, a broken
@@ -6453,7 +6488,7 @@ function Set-Status([string]$Text) {
 }
 function Set-Busy([bool]$On) {
     $Script:Busy = $On
-    foreach ($b in @($BtnApply, $BtnRevertAll, $BtnRevertSel, $BtnVerify, $BtnSelectAll, $BtnDeselect, $Script:BtnPresetMin, $Script:BtnPresetBal, $Script:BtnPresetAgg)) {
+    foreach ($b in @($BtnApply, $BtnRevertAll, $BtnRevertSel, $BtnVerify, $BtnSelectAll, $BtnDeselect, $Script:BtnPresetMin, $Script:BtnPresetBal, $Script:BtnPresetAgg, $BtnStartup, $BtnServices)) {
         if ($b) { $b.IsEnabled = -not $On }
     }
 }
@@ -6811,7 +6846,7 @@ $BtnRevertAll.Add_Click({
         "           - The $($cands.Count) tweak(s) GameOptimizerPro applied on this PC go back`n" +
         "             to the Windows default; settings you made yourself stay`n" +
         $(if ($oldList.Count) { "           - $($oldList.Count) more from the record of an older version (1.2.5 or`n             before) are only ticked afterwards -- you choose which go back`n" } else { "" }) +
-        "           - No reboot required`n" +
+        "           - Takes seconds; some changes only show after a restart`n" +
         "           - Removed apps (OneDrive, Xbox etc.) stay removed`n`n" +
         "  CANCEL  ->  Do nothing",
         "GameOptimizerPro  --  Revert All",
@@ -7008,7 +7043,7 @@ function Get-StartupDelays {
 function Get-DelayColor($ms) {
     if     ($ms -gt 3000) { return [Windows.Media.Color]::FromRgb(220, 50,  50)  }  # rot > 3s
     elseif ($ms -gt 1000) { return [Windows.Media.Color]::FromRgb(255, 160, 0)   }  # orange 1-3s
-    elseif ($ms -gt 0)    { return [Windows.Media.Color]::FromRgb(0,   200, 80)  }  # gruen < 1s
+    elseif ($ms -gt 0)    { return [Windows.Media.Color]::FromRgb(0,   200, 80)  }  # grün < 1s
     else                  { return [Windows.Media.Color]::FromRgb(100, 100, 100) }  # grau: keine Daten
 }
 
@@ -7044,8 +7079,8 @@ function Get-StartupEntries {
                     $enabled = $true
                     if (Test-Path $src.App) {
                         # first byte odd = switched off (03 by the user, 07 / 0B by others), even = on
-                        $av = Get-ItemProperty $src.App -Name $name -ErrorAction SilentlyContinue
-                        if ($av -and $av.$name -and ($av.$name[0] -band 1)) { $enabled = $false }
+                        $av = @(Get-RegVal $src.App $name)   # literal: a name with [ ] or * is no wildcard
+                        if ($null -ne $av[0] -and ($av[0] -band 1)) { $enabled = $false }
                     }
                     $entries.Add([PSCustomObject]@{
                         Name        = $name
@@ -7088,8 +7123,8 @@ function Get-StartupEntries {
                 $cmd = if ($target.Length -gt 65) { $target.Substring(0,62)+"..." } else { $target }
                 $enabled = $true
                 if (Test-Path $fsrc.App) {
-                    $av = Get-ItemProperty $fsrc.App -Name $name -ErrorAction SilentlyContinue
-                    if ($av -and $av.$name -and ($av.$name[0] -band 1)) { $enabled = $false }
+                    $av = @(Get-RegVal $fsrc.App $name)
+                    if ($null -ne $av[0] -and ($av[0] -band 1)) { $enabled = $false }
                 }
                 $entries.Add([PSCustomObject]@{
                     Name         = $name
@@ -7779,7 +7814,7 @@ $BtnServices.Add_Click({
             if ($r -ne [System.Windows.MessageBoxResult]::Yes) { return }
         }
         $orig = Read-SvcOriginal
-        $count = 0
+        $count = 0; $fail = 0
         foreach ($entry in $sel) {
             $name = $entry.Key
             $mode = Get-SvcStartMode $name
@@ -7796,19 +7831,19 @@ $BtnServices.Add_Click({
                 Write-Log "Services Manager: Disabled '$name'"
                 $count++
             } catch {
-                Write-Log "Services Manager: Failed to disable '$name' -- $_"
+                $fail++; Write-Log "Services Manager: Failed to disable '$name' -- $_"
             }
         }
         Save-SvcOriginal $orig
         Build-ServiceRows   # status colour, dot and name straight away, not only after Refresh
-        $svcStatus.Text = "$count " + (Get-UIString "svc_disabled_msg")
+        $svcStatus.Text = "$count " + (Get-UIString "svc_disabled_msg") + $(if ($fail) { Select-Lang " -- $fail failed, see the log" " -- $fail fehlgeschlagen, siehe Log" } else { "" })
     })
 
     $svcEnable.Add_Click({
         $sel = $svcCbMap.GetEnumerator() | Where-Object { $_.Value.Cb.IsChecked -eq $true }
         if (-not $sel) { $svcStatus.Text = Get-UIString "svc_none_sel"; return }
         $orig = Read-SvcOriginal
-        $count = 0
+        $count = 0; $fail = 0
         foreach ($entry in $sel) {
             $name = $entry.Key
             # back to the start type it had before "Disable" here -- Manual if unknown
@@ -7827,12 +7862,12 @@ $BtnServices.Add_Click({
                 Write-Log "Services Manager: Enabled '$name' (start type: $mode)"
                 $count++
             } catch {
-                Write-Log "Services Manager: Failed to enable '$name' -- $_"
+                $fail++; Write-Log "Services Manager: Failed to enable '$name' -- $_"
             }
         }
         Save-SvcOriginal $orig
         Build-ServiceRows
-        $svcStatus.Text = "$count " + (Get-UIString "svc_enabled_msg")
+        $svcStatus.Text = "$count " + (Get-UIString "svc_enabled_msg") + $(if ($fail) { Select-Lang " -- $fail failed, see the log" " -- $fail fehlgeschlagen, siehe Log" } else { "" })
     })
 
     $svcRefresh.Add_Click({ Build-ServiceRows })
