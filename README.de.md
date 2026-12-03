@@ -3,7 +3,7 @@
 # ⚡ GameOptimizerPro
 
 **Windows- & Gaming-Optimierer in einem einzigen PowerShell-Skript.**<br>
-108 Tweaks — jede Einstellung lässt sich rückgängig machen, und du siehst, welche aktiv sind.
+105 Tweaks — jede Einstellung lässt sich rückgängig machen, und du siehst, welche aktiv sind.
 
 [![Release](https://img.shields.io/github/v/release/FloDePin/GameOptimizerPro?style=flat-square&color=e53935&label=release)](https://github.com/FloDePin/GameOptimizerPro/releases/latest)
 [![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=flat-square&logo=windows)](#-voraussetzungen)
@@ -40,8 +40,8 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 
 ## ✨ Was GameOptimizerPro ausmacht
 
-- ↩️ **Jede Einstellung lässt sich rückgängig machen** — alle 108 Tweaks haben ein eigenes Revert zum Windows-Standard — alles, was das Tool angewendet hat, auf einmal (*Revert all*; was du selbst eingestellt hast, bleibt) oder nur die angehakten (*Revert selected*). Nur zwei Arten gehen in eine Richtung: App-Entfernungen (sie kommen über den Microsoft Store oder die Systemwiederherstellung zurück) und die Bereinigungen (gelöschte Cache-Dateien bleiben gelöscht).
-- 🟢 **Du siehst, was aktiv ist** — 98 Tweaks haben einen Live-Status, direkt aus Windows gelesen (Registry, Dienste, Energieplan), nicht aus einer Liste dessen, was du mal angeklickt hast.
+- ↩️ **Jede Einstellung lässt sich rückgängig machen** — alle 105 Tweaks haben ein eigenes Revert zum Windows-Standard — alles, was das Tool angewendet hat, auf einmal (*Revert all*; was du selbst eingestellt hast, bleibt) oder nur die angehakten (*Revert selected*). Nur zwei Arten gehen in eine Richtung: App-Entfernungen (sie kommen über den Microsoft Store oder die Systemwiederherstellung zurück) und die Bereinigungen (gelöschte Dateien bleiben gelöscht — die Frage vor dem *Apply* nennt sie einzeln).
+- 🟢 **Du siehst, was aktiv ist** — 95 Tweaks haben einen Live-Status, direkt aus Windows gelesen (Registry, Dienste, Energieplan), nicht aus einer Liste dessen, was du mal angeklickt hast.
 - 🔄 **Merkt, wenn Windows Tweaks zurücksetzt** — Updates stellen gern Dinge zurück. Beim Start vergleicht das Tool mit deinem letzten Apply und bietet an, Zurückgesetztes neu anzuwenden.
 - 🛟 **Sicherheitsnetz vor jeder Änderung** — ein `.reg`-Backup aller betroffenen Schlüssel vor jedem Apply und Revert, dazu ein Systemwiederherstellungspunkt, sobald Apps entfernt werden.
 - 🧾 **Ehrliche Beschreibungen** — jeder Tweak sagt, was er tut, was er kostet und wo Windows ihn ignoriert (z. B. Richtlinien, die nur auf Enterprise / Education wirken).
@@ -67,16 +67,15 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 | Kategorie | Tweaks | Beispiele |
 |---|:---:|---|
 | 🪟 Windows | 53 | Debloat (Copilot, Recall, OneDrive, still nachinstallierte Vorschlags-Apps, Tipps & Werbung), Telemetrie & Datenschutz, die Windows-KI-Schalter, Windows-Update-Steuerung, Hintergrund-Apps, Ultimate Performance, Timer (Dynamic Tick), Komfort |
-| 🎮 Gaming | 9 | Spielmodus, MMCSS, CPU-Priorität, Vollbildoptimierungen, MSI-Modus, HAGS, GPU-Timeout (TDR) |
+| 🎮 Gaming | 7 | Spielmodus, MMCSS, CPU-Priorität, Vollbildoptimierungen, der Windows-Schalter für GPU-Planung (HAGS), Shader-Cache |
 | 🌐 Netzwerk | 11 | Nagle, LSO, Network Throttling, DNS (Cloudflare / Google, IPv4 + IPv6), TCP-Auto-Tuning, Energy-Efficient Ethernet, Interrupt Moderation, Energiesparen der Adapter |
 | 💾 RAM & Speicher | 14 | Auslagerungsdatei, Speicherkomprimierung, TRIM, Schreibcache, Ruhezustand + **Deep Clean** (6 Bereinigungen, jede zeigt die freigegebenen MB) |
 | 🪟 Windows 11 | 7 | Klassisches Kontextmenü, Taskleiste links, Widgets, Start-Empfehlungen, Task beenden, Dynamische Beleuchtung |
 | 🔊 Audio | 4 | Audioverbesserungen, MMCSS-Audio, Priorität des Audiodienstes, Soundschema |
-| 🖥️ GPU | 1 | AMD: ULPS (Ultra Low Power State). NVIDIA speichert seine Treiber-Einstellungen in der NVIDIA App, nicht in der Registry |
 | ⚡ Energie | 9 | USB- / USB-3- / PCIe-Energiesparen, Festplatten- und System-Standby, Weck-Timer, Bildschirm-Timeout, CPU-Min / -Max |
 
 <details>
-<summary><b>Alle 108 Tweaks anzeigen</b> (Namen wie in der Oberfläche)</summary>
+<summary><b>Alle 105 Tweaks anzeigen</b> (Namen wie in der Oberfläche)</summary>
 
 **🪟 Windows (53)**
 
@@ -88,10 +87,10 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 - *Quality of Life:* Show File Extensions · Show Hidden Files · Disable Reserved Storage · Disable Storage Sense · Num Lock on Startup · Disable Lock Screen · Enable Long Paths
 - *Mouse & UI:* Disable Mouse Acceleration · Disable Sticky Keys · Enable Dark Mode · Disable Transparency Effects · Alt+Tab Without Browser Tabs
 
-**🎮 Gaming (9)**
+**🎮 Gaming (7)**
 
 - *In-Game Boosts:* Enable Game Mode · Disable Xbox Game Bar · CPU Priority for Games (Win32Priority) · MMCSS Gaming Profile (High Priority) · Disable Fullscreen Optimizations
-- *GPU & Driver:* Enable MSI Mode (Message Signaled Interrupts) · Enable Hardware-Accelerated GPU Scheduling (HAGS) · Clear Shader Cache · Increase GPU Timeout Tolerance (TDR)
+- *Graphics:* Enable Hardware-Accelerated GPU Scheduling (HAGS) · Clear Shader Cache
 
 **🌐 Netzwerk (11)**
 
@@ -120,10 +119,6 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 - *Latency & Quality:* Disable Audio Enhancements · Optimize MMCSS Audio Profile · Set Audio Service High Priority
 - *System Sounds:* Disable Windows Sound Scheme
 
-**🖥️ GPU (1)**
-
-- *AMD:* AMD: Disable ULPS (Ultra Low Power State)
-
 **⚡ Energie (9)**
 
 - *USB & PCI:* Disable USB Selective Suspend · Disable USB 3 Link Power Management · Disable PCI-E Link State Power Management
@@ -139,8 +134,8 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 | Preset | Tweaks | Für wen |
 |---|:---:|---|
 | 🟢 **Minimal** | 17 | Sichere Grundlagen: Datenschutz, Gaming-Priorität, Netzwerk-Latenz. Keine App-Entfernung — ideal für den ersten Lauf. |
-| 🟠 **Balanced** | 68 | Minimal + Ultimate Performance, Timer, GPU- und Audio-Tweaks, leichtes Debloat (Copilot, Recall, Tipps & Werbung) und die Windows-KI- und Datenschutz-Schalter. Die empfohlene Allround-Einstellung. |
-| 🔴 **Aggressive** | 84 | Balanced und dazu das Entfernen von Xbox-Apps und OneDrive, keine Store-Apps im Hintergrund, keine Treiber über Windows Update, kein Ruhezustand, keine Speicherkomprimierung, die Telemetrie-Sperre in der hosts-Datei. Für erfahrene Nutzer. Tweaks, die Microsoft als Einstellungen zur Fehlersuche beschreibt (Dynamic Tick, GPU-Timeout), *Disable Write-Cache Buffer Flushing* (Datenverlust möglich) und zwei, die laut Microsoft eher bremsen oder nichts bringen (Prefetch / SysMain aus, Vollbildoptimierungen aus), sind in keinem Preset. |
+| 🟠 **Balanced** | 66 | Minimal + Ultimate Performance, Timer- und Audio-Tweaks, GPU-Planung (HAGS), leichtes Debloat (Copilot, Recall, Tipps & Werbung) und die Windows-KI- und Datenschutz-Schalter. Die empfohlene Allround-Einstellung. |
+| 🔴 **Aggressive** | 82 | Balanced und dazu das Entfernen von Xbox-Apps und OneDrive, keine Store-Apps im Hintergrund, keine Treiber über Windows Update, kein Ruhezustand, keine Speicherkomprimierung, die Telemetrie-Sperre in der hosts-Datei. Für erfahrene Nutzer. Ein Tweak, den Microsoft als Einstellung zur Fehlersuche beschreibt (Dynamic Tick), *Disable Write-Cache Buffer Flushing* (Datenverlust möglich) und zwei, die laut Microsoft eher bremsen oder nichts bringen (Prefetch / SysMain aus, Vollbildoptimierungen aus), sind in keinem Preset. |
 
 Ein Preset setzt nur die Haken — du prüfst die Liste und klickst selbst auf **Apply selected**. Schon aktive Tweaks bleiben, wie sie sind. Bewusst in keinem Preset: automatische Windows-Updates oder TCP-Auto-Tuning abschalten, die geplante Laufwerksoptimierung, Funktionsupdates anhalten, die DNS-Anbieter und ein paar Geschmacksfragen.
 

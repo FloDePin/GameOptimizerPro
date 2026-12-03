@@ -4,12 +4,12 @@
 .DESCRIPTION
     GUI-based PowerShell optimizer with checkboxes and info tooltips.
     Tabs: Windows | Gaming | Network | RAM & Storage |
-          Windows 11 | Audio | GPU Tweaks | Power Plan
+          Windows 11 | Audio | Power Plan
     Features: Startup Manager, Revert All, DE/EN Language Toggle
 .AUTHOR
     FloDePin
 .VERSION
-    1.3
+    1.3.1
 #>
 
 $ErrorActionPreference = "Continue"
@@ -19,7 +19,7 @@ $ErrorActionPreference = "Continue"
 # startup/close log lines all derive from this, so a version bump only needs
 # to change this ONE value (keep it in sync with the .VERSION block above).
 # -----------------------------------------
-$Script:AppVersion = "1.3"
+$Script:AppVersion = "1.3.1"
 
 # --- STARTUP LOG (mehrere Orte) ---
 $logPaths = @(
@@ -255,8 +255,8 @@ function Add-PrefetchToPass {
 
 # The gaming GPU. On AM5 / Intel desktops the iGPU often stays enabled next to the
 # graphics card (and laptops have both), and WMI lists the adapters in no fixed order:
-# taking the first one could pick the iGPU -- wrong GPU tweaks, MSI mode on the wrong
-# device, wrong VRAM. The adapter with the most dedicated VRAM wins, read from the
+# taking the first one could pick the iGPU -- wrong card and VRAM on the dashboard. The
+# adapter with the most dedicated VRAM wins, read from the
 # driver key of each PRESENT adapter (a removed old card keeps its driver key).
 function Select-PrimaryGpu($Ctrls) {
     $best = $null
@@ -488,7 +488,15 @@ function Get-XboxPatterns {
 # The tasks "Disable Scheduled Telemetry Tasks" switches off -- Apply, Revert and the status
 # check share this list. Windows 11 24H2+ has no "Microsoft Compatibility Appraiser" /
 # "ProgramDataUpdater" any more; the appraiser runs as "... Appraiser Exp" there.
-function Get-TelemetryTasks {
+# PcaPatchDbTask (updates the compatibility database) and StartupAppTask (notice about too many
+# startup entries) send nothing, and Windows' compatibility service keeps switching the first one
+# back on -- 1.2.6 - 1.3 switched them off as well and then reported a drift every few days. Since
+# 1.3.1 they are left alone; -WithRetired (Revert) still switches them back on.
+function Get-TelemetryTasks([switch]$WithRetired) {
+    if ($WithRetired) {
+        "\Microsoft\Windows\Application Experience\PcaPatchDbTask"
+        "\Microsoft\Windows\Application Experience\StartupAppTask"
+    }
     @(
         "\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser",
         "\Microsoft\Windows\Application Experience\Microsoft Compatibility Appraiser Exp",
@@ -504,10 +512,8 @@ function Get-TelemetryTasks {
         "\Microsoft\Windows\Windows Error Reporting\QueueReporting",
         "\Microsoft\Windows\PI\Sqm-Tasks",
         "\Microsoft\Windows\Power Efficiency Diagnostics\AnalyzeSystem",
-        # 1.2.6: the compatibility-telemetry tasks WinUtil switches off as well
-        "\Microsoft\Windows\Application Experience\MareBackup",
-        "\Microsoft\Windows\Application Experience\PcaPatchDbTask",
-        "\Microsoft\Windows\Application Experience\StartupAppTask"
+        # 1.2.6: the inventory of installed programs (CompatTelRunner)
+        "\Microsoft\Windows\Application Experience\MareBackup"
     )
 }
 
@@ -927,10 +933,16 @@ $Script:RegistryBackupValues = @(
 # (1.2.1: five NVIDIA registry values, Spatial Sound, Audio Device Power Save, the
 # organisation-only Windows Backup policy; 1.2.3: Chat / Teams; 1.2.6: TCP settings, QoS
 # limit, NVMe queue depth, the Start menu override, two AMD values and the kernel value of
-# the old "Disable Background App Throttling"), plus the restore-point frequency override
-# older versions left at 0. Harmless, but Revert All promises a clean state -- so it
+# the old "Disable Background App Throttling"; 1.3.1: the GPU timeout values), plus the
+# restore-point frequency override older versions left at 0. Harmless, but Revert All
+# promises a clean state -- so it
 # removes them. Returns how many values were removed.
-function Remove-RetiredTweakValues {
+# -Applied: names of removed tweaks the record says THIS app applied ($Script:RetiredTracked) -- for
+# them the old value has to be written back, and other tools set the same one (MSI Afterburner: ULPS).
+# Not here: MSISupported of the removed "Enable MSI Mode" -- the graphics driver's own setup writes
+# the same 1, so deleting it (what the revert did until 1.3) put the card back on line-based interrupts.
+$Script:RetiredTracked = @('AMD: Disable ULPS (Ultra Low Power State)')
+function Remove-RetiredTweakValues([string[]]$Applied = @()) {
     $nv = "HKLM:\SYSTEM\CurrentControlSet\Services\nvlddmkm\Global\NVTweak"
     $tcp = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters"
     # key, value, and the value the old tweak wrote: only exactly that is removed, so an
@@ -950,7 +962,9 @@ function Remove-RetiredTweakValues {
         @("HKLM:\SYSTEM\CurrentControlSet\Services\stornvme\Parameters\Device", 'IdlePowerEnabled', 0),
         @("HKLM:\SYSTEM\CurrentControlSet\Control\FeatureManagement\Overrides\8\3036241548", 'EnabledState', 1),
         @("HKLM:\SOFTWARE\ATI Technologies\CBT", 'ShaderCacheSizePC', 4294967295),
-        @("HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel", 'DisableLowQosTimerResolution', 1)
+        @("HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel", 'DisableLowQosTimerResolution', 1),
+        @("HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers", 'TdrDelay', 10),
+        @("HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers", 'TdrDdiDelay', 10)
     )
     foreach ($k in @(Get-ChildItem "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Render" -ErrorAction SilentlyContinue)) { $targets += , @($k.PSPath, 'SpatialAudioMode', $null) }
     foreach ($k in @(Get-ChildItem "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e96c-e325-11ce-bfc1-08002be10318}" -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' })) { $targets += , @($k.PSPath, 'PowerThrottlingOff', $null) }
@@ -971,6 +985,13 @@ function Remove-RetiredTweakValues {
         Remove-ItemProperty -Path $tg[0] -Name $tg[1] -ErrorAction SilentlyContinue
         if ($null -eq (Get-RegVal $tg[0] $tg[1])) { $n++ }
     }
+    if ($Applied -contains 'AMD: Disable ULPS (Ultra Low Power State)') {
+        foreach ($k in @(Get-AmdGpuKeys)) {
+            foreach ($vn in 'EnableULPS', 'EnableULPS_NA') {
+                if ((Get-RegVal $k.PSPath $vn) -eq 0) { Set-ItemProperty -Path $k.PSPath -Name $vn -Value 1 -Type DWord -ErrorAction SilentlyContinue; $n++ }
+            }
+        }
+    }
     # The revert of the old "Optimize TCP Settings" switched ECN and TCP timestamps ON --
     # Windows has both off. Only those two, and only when they are on.
     try {
@@ -978,7 +999,7 @@ function Remove-RetiredTweakValues {
         if ("$($ts.EcnCapability)" -eq 'Enabled') { netsh int tcp set global ecncapability=default 2>$null | Out-Null; $n++ }
         if ("$($ts.Timestamps)" -eq 'Enabled') { netsh int tcp set global timestamps=default 2>$null | Out-Null; $n++ }
     } catch { }
-    if ($n) { Write-Log "Revert All: removed $n value(s) left behind by retired tweaks" }
+    if ($n) { Write-Log "Revert All: cleaned up $n value(s) left behind by retired tweaks" }
     $n
 }
 
@@ -991,17 +1012,16 @@ function Backup-Registry {
     New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
 
     # Per-device keys can't be listed statically (their path contains the PNP
-    # instance ID): MSI mode writes under the GPU, NVMe queue depth and
-    # write-cache flushing write under each disk. Add their Device Parameters.
+    # instance ID): NVMe queue depth (retired) and write-cache flushing write under
+    # each disk. Add their Device Parameters.
     $keys = @($Script:RegistryBackupKeys)
     try {
-        $devIds  = @(Get-WmiSafe "SELECT Name, PNPDeviceID FROM Win32_VideoController" | Where-Object { $_.Name -notmatch "Microsoft" } | ForEach-Object { $_.PNPDeviceID })
-        $devIds += @(Get-WmiSafe "SELECT PNPDeviceID FROM Win32_DiskDrive" | ForEach-Object { $_.PNPDeviceID })
+        $devIds  = @(Get-WmiSafe "SELECT PNPDeviceID FROM Win32_DiskDrive" | ForEach-Object { $_.PNPDeviceID })
         foreach ($id in ($devIds | Where-Object { $_ } | Select-Object -Unique)) {
             $keys += "HKLM\SYSTEM\CurrentControlSet\Enum\$id\Device Parameters"
         }
     } catch { }
-    # AMD driver keys (ULPS, values of retired AMD tweaks) -- not the whole display class (~4 MB)
+    # AMD driver keys (values of retired AMD tweaks) -- not the whole display class (~4 MB)
     try { foreach ($k in @(Get-AmdGpuKeys)) { $keys += ($k.Name -replace '^HKEY_LOCAL_MACHINE', 'HKLM') } } catch { }
 
     $saved = 0
@@ -1426,7 +1446,7 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Disable Scheduled Telemetry Tasks"
-        Desc     = "Deaktiviert die geplanten Windows-Aufgaben, die Telemetrie- und Nutzungsdaten sammeln und senden: Kompatibilitäts-Appraiser und die übrigen Kompatibilitäts-Aufgaben (MareBackup, PcaPatchDbTask, StartupAppTask), Programm zur Verbesserung der Benutzerfreundlichkeit (CEIP), Datenträger-Diagnose, Feedback-Abfragen, das Hochladen gesammelter Fehlerberichte und die Energieeffizienz-Analyse. Aufgaben, die es auf diesem Windows nicht gibt, werden übersprungen. Ein großes Windows-Update kann einzelne wieder einschalten - die Drift-Prüfung meldet das."
+        Desc     = "Deaktiviert die geplanten Windows-Aufgaben, die Telemetrie- und Nutzungsdaten sammeln und senden: Kompatibilitäts-Appraiser und die Erfassung der installierten Programme (MareBackup), Programm zur Verbesserung der Benutzerfreundlichkeit (CEIP), Datenträger-Diagnose, Feedback-Abfragen, das Hochladen gesammelter Fehlerberichte und die Energieeffizienz-Analyse. Aufgaben, die es auf diesem Windows nicht gibt, werden übersprungen. Ein großes Windows-Update kann einzelne wieder einschalten - die Drift-Prüfung meldet das."
         Category = "Windows"
         Group    = "Privacy"
         Action   = {
@@ -1770,13 +1790,32 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Run Disk Cleanup"
-        Desc     = "Führt die Windows-Datenträgerbereinigung automatisch aus (cleanmgr /VERYLOWDISK) und räumt zusätzlich alte Windows-Update-Komponenten per DISM auf. Einmalige Aktion, kann 5-15 Minuten dauern - das Fenster bleibt dabei bedienbar, die Statusleiste zählt die Sekunden mit."
+        Desc     = "Startet die Windows-Datenträgerbereinigung mit einer festen Liste: temporäre Dateien, Caches, Update-Reste, Absturz- und Protokolldateien. Papierkorb, Downloads-Ordner, vorherige Windows-Version (Windows.old) und Treiber bleiben unangetastet. Danach räumt DISM alte Windows-Update-Komponenten auf. Einmalige Aktion, kann 5-15 Minuten dauern - das Fenster bleibt dabei bedienbar, die Statusleiste zählt die Sekunden mit."
         Category = "Windows"
         Group    = "CTT Essentials"
         Action   = {
-            # cleanmgr shows its result dialog at the end -- keep its window visible, or it waits forever
-            $c = Invoke-ProcessWithUi "cleanmgr.exe" "/d C: /VERYLOWDISK" "Disk Cleanup (cleanmgr)" 1800 -Visible
-            $d = Invoke-ProcessWithUi "Dism.exe" "/online /Cleanup-Image /StartComponentCleanup /ResetBase" "Component cleanup (DISM)" 3600
+            # 1.3.1: a fixed list of categories (Microsoft's StateFlagsNNNN + /sagerun:NNNN) instead of
+            # /VERYLOWDISK. That one runs "with the default settings, no user prompts" -- whatever Windows
+            # or the last manual run had ticked: the Recycle Bin, on some versions the Downloads folder.
+            # Left out on purpose: Recycle Bin, DownloadsFolder, Previous Installations (the way back after
+            # a feature update), Windows ESD files (Reset this PC), Device Driver Packages, User file versions.
+            $vc = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\VolumeCaches"
+            $safe = @("Active Setup Temp Folders", "D3D Shader Cache", "Delivery Optimization Files", "Diagnostic Data Viewer database files",
+                "Downloaded Program Files", "Feedback Hub Archive log files", "Internet Cache Files", "Old ChkDsk Files", "Setup Log Files",
+                "System error memory dump files", "System error minidump files", "Temporary Files", "Temporary Setup Files", "Thumbnail Cache",
+                "Update Cleanup", "Upgrade Discarded Files", "Windows Defender", "Windows Error Reporting Files", "Windows Upgrade Log Files")
+            $keys = @(Get-ChildItem $vc -ErrorAction Stop)
+            try {
+                foreach ($k in $keys) {
+                    Set-ItemProperty -Path $k.PSPath -Name "StateFlags1310" -Type DWord -Value $(if ($safe -contains $k.PSChildName) { 2 } else { 0 }) -ErrorAction Stop
+                }
+                # keep its window visible -- a message of cleanmgr in a hidden window would wait forever
+                $c = Invoke-ProcessWithUi "cleanmgr.exe" "/sagerun:1310" "Disk Cleanup (cleanmgr)" 1800 -Visible
+            } finally {
+                foreach ($k in $keys) { Remove-ItemProperty -Path $k.PSPath -Name "StateFlags1310" -ErrorAction SilentlyContinue }
+            }
+            # without /ResetBase (until 1.3): that made every installed update impossible to uninstall
+            $d = Invoke-ProcessWithUi "Dism.exe" "/online /Cleanup-Image /StartComponentCleanup" "Component cleanup (DISM)" 3600
             Write-Log "Disk Cleanup executed (cleanmgr exit $c, DISM exit $d$(if ($d -eq 3010) { ' -- restart needed' }))"
         }
     },
@@ -1954,7 +1993,6 @@ $AllTweaks = @(
         Category = "Gaming"
         Group    = "In-Game Boosts"
         Action   = {
-            reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games" /v "GPU Priority" /t REG_DWORD /d 8 /f | Out-Null
             reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games" /v "Priority" /t REG_DWORD /d 6 /f | Out-Null
             reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games" /v "Scheduling Category" /t REG_SZ /d High /f | Out-Null
             Write-Log "MMCSS Gaming profile set"
@@ -1973,27 +2011,12 @@ $AllTweaks = @(
         }
     },
 
-    # == GAMING / GPU & DRIVER ============================================
-    [PSCustomObject]@{
-        Name     = "Enable MSI Mode (Message Signaled Interrupts)"
-        Desc     = "Schaltet für die Gaming-Grafikkarte den MSI-Modus (Message Signaled Interrupts) ein statt der älteren leitungsbasierten Interrupts. Aktuelle NVIDIA- und AMD-Treiber nutzen MSI meist schon von selbst - dann ändert sich nichts. Nur wenn die Karte noch leitungsbasierte Interrupts nutzt, sinkt die Interrupt-Latenz etwas. Neustart nötig."
-        Category = "Gaming"
-        Group    = "GPU & Driver"
-        Action   = {
-            $gpuDev = $Script:GpuObj   # the gaming GPU (see Select-PrimaryGpu), not just the first adapter
-            if ($gpuDev) {
-                $pnpId   = $gpuDev.PNPDeviceID
-                $regPath = "HKLM\SYSTEM\CurrentControlSet\Enum\$pnpId\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
-                reg add "$regPath" /v MSISupported /t REG_DWORD /d 1 /f | Out-Null
-                Write-Log "MSI Mode enabled for: $($gpuDev.Name)"
-            }
-        }
-    },
+    # == GAMING / GRAPHICS =================================================
     [PSCustomObject]@{
         Name     = "Enable Hardware-Accelerated GPU Scheduling (HAGS)"
         Desc     = "Aktiviert HAGS - Windows übergibt das GPU-Scheduling direkt an die Hardware statt an die Software. Reduziert CPU-Overhead und leicht den Input-Lag. Erfordert NVIDIA RTX 2000+ oder AMD RX 5000+ und Windows 10 2004+. Auf aktuellen Windows-11-PCs meist schon an; DLSS Frame Generation braucht es. Revert stellt den Zustand von vorher wieder her."
         Category = "Gaming"
-        Group    = "GPU & Driver"
+        Group    = "Graphics"
         Action   = {
             # Remember what was set before (once), so the revert puts exactly that back (0 = no value)
             if ($null -eq (Get-RegVal "HKLM:\SOFTWARE\GameOptimizerPro" "HwSchModeBefore")) {
@@ -2006,39 +2029,20 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Clear Shader Cache"
-        Desc     = "Leert den NVIDIA bzw. AMD Shader-Cache auf der Festplatte. Erzwingt beim nächsten Spielstart eine frische Kompilierung der Shader. Sinnvoll nach Treiberupdates oder bei Grafikfehlern."
+        Desc     = "Leert die Shader-Caches auf der Festplatte (DirectX-Cache von Windows sowie die Caches des NVIDIA- und AMD-Treibers). Spiele kompilieren ihre Shader beim nächsten Start neu - das kann dann einmalig ruckeln oder länger laden. Nur sinnvoll bei Grafikfehlern oder nach Treiberproblemen. Dateien, die gerade ein Programm benutzt, bleiben stehen."
         Category = "Gaming"
-        Group    = "GPU & Driver"
+        Group    = "Graphics"
         Action   = {
-            if ($IsNVIDIA) {
-                $nvcache = "$env:LOCALAPPDATA\NVIDIA\DXCache"
-                if (Test-Path $nvcache) { Remove-ItemsNoFollow "$nvcache\*" }
-                $nvcache2 = "$env:LOCALAPPDATA\NVIDIA\GLCache"
-                if (Test-Path $nvcache2) { Remove-ItemsNoFollow "$nvcache2\*" }
-            }
-            if ($IsAMD) {
-                $amdcache = "$env:TEMP\AMD"
-                if (Test-Path $amdcache) { Remove-ItemsNoFollow "$amdcache\*" }
-            }
-            $dxcache = "$env:LOCALAPPDATA\D3DSCache"
-            # 1.2.8: like every cleanup, never through a junction / symbolic link (see Remove-ItemsNoFollow)
-            if (Test-Path $dxcache) { Remove-ItemsNoFollow "$dxcache\*" }
+            # 1.3.1: the folders current drivers use. NVIDIA writes to LocalLow as well (that part stayed
+            # until 1.3), AMD to its "...Cache" folders (until 1.3 only %TEMP%\AMD, which holds no shaders;
+            # the rest of Local\AMD are the settings of the AMD software). Never through a junction /
+            # symbolic link, like every cleanup (see Remove-ItemsNoFollow).
+            $low = "$env:USERPROFILE\AppData\LocalLow"
+            $dirs = @("$env:LOCALAPPDATA\D3DSCache", "$env:LOCALAPPDATA\NVIDIA\DXCache", "$env:LOCALAPPDATA\NVIDIA\GLCache",
+                      "$low\NVIDIA\DXCache", "$low\NVIDIA\PerDriverVersion\DXCache")
+            foreach ($r in "$env:LOCALAPPDATA\AMD", "$low\AMD") { foreach ($c in 'DxCache', 'DxcCache', 'Dx9Cache', 'VkCache', 'GLCache', 'OglpCache') { $dirs += "$r\$c" } }
+            foreach ($d in $dirs) { if (Test-Path -LiteralPath $d) { Remove-ItemsNoFollow "$d\*" } }
             Write-Log "Shader Cache cleared"
-        }
-    },
-    [PSCustomObject]@{
-        Name     = "Increase GPU Timeout Tolerance (TDR)"
-        Desc     = "Erhöht die GPU-Timeout-Toleranz (TDR-Delay von 2s auf 10s). Windows setzt den Grafiktreiber dann nicht mehr vorschnell zurück, wenn die GPU unter Volllast kurz nicht antwortet -- kann Blackscreens/Treiber-Resets in fordernden Spielen und beim Übertakten vermeiden. Bringt keine FPS. Microsoft beschreibt die TDR-Werte als Einstellungen nur für Tests und Fehlersuche, die Endnutzer nicht ändern sollen - deshalb in keinem Preset. Nur sinnvoll, wenn Windows wiederholt meldet, dass der Grafiktreiber zurückgesetzt wurde."
-        Category = "Gaming"
-        Group    = "GPU & Driver"
-        Action   = {
-            # Raise the GPU timeout (TDR) delay so Windows doesn't reset the driver
-            # prematurely under heavy load. NOTE: the old D3D12_* values under
-            # HKLM\SOFTWARE\Microsoft\DirectX were removed -- the D3D12 runtime never
-            # read them (those names are process env-vars, not registry keys).
-            reg add "HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" /v TdrDelay /t REG_DWORD /d 10 /f | Out-Null
-            reg add "HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" /v TdrDdiDelay /t REG_DWORD /d 10 /f | Out-Null
-            Write-Log "GPU TDR timeout raised (TdrDelay/TdrDdiDelay = 10s)"
         }
     },
 
@@ -2197,7 +2201,7 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Clear PageFile on Shutdown"
-        Desc     = "Loescht die Auslagerungsdatei bei jedem Herunterfahren. Verhindert dass sensible Daten im Speicher nach dem Neustart noch auf der Festplatte liegen. Gut für Datenschutz. Macht den Shutdown minimal langsamer."
+        Desc     = "Löscht die Auslagerungsdatei bei jedem Herunterfahren. Verhindert dass sensible Daten im Speicher nach dem Neustart noch auf der Festplatte liegen. Gut für Datenschutz. Macht den Shutdown minimal langsamer."
         Category = "RAM & Storage"
         Group    = "Page File"
         Action   = {
@@ -2323,7 +2327,7 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Clean Windows Update Cache"
-        Desc     = "Loescht den heruntergeladenen Windows-Update-Cache (SoftwareDistribution\Download). Sicher -- Windows lädt bei Bedarf neu. Der Update-Dienst wird kurz gestoppt und wieder gestartet."
+        Desc     = "Löscht den heruntergeladenen Windows-Update-Cache (SoftwareDistribution\Download). Sicher -- Windows lädt bei Bedarf neu. Der Update-Dienst wird kurz gestoppt und wieder gestartet."
         Category = "RAM & Storage"
         Group    = "Deep Clean"
         Action   = {
@@ -2335,7 +2339,7 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Clean Thumbnail Cache"
-        Desc     = "Loescht die Thumbnail-Datenbank des Explorers. Windows baut sie bei Bedarf neu auf. Behebt oft fehlerhafte/veraltete Vorschaubilder und gibt Platz frei."
+        Desc     = "Löscht die Thumbnail-Datenbank des Explorers. Windows baut sie bei Bedarf neu auf. Behebt oft fehlerhafte/veraltete Vorschaubilder und gibt Platz frei."
         Category = "RAM & Storage"
         Group    = "Deep Clean"
         Action   = {
@@ -2355,7 +2359,7 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Clean Prefetch Data"
-        Desc     = "Loescht die Prefetch-Dateien (.pf). Windows baut sie beim nächsten Start neu auf. Kann bei veralteten Einträgen helfen -- der erste Boot danach ist minimal langsamer."
+        Desc     = "Löscht die Prefetch-Dateien (.pf). Windows baut sie beim nächsten Start neu auf. Kann bei veralteten Einträgen helfen -- der erste Boot danach ist minimal langsamer."
         Category = "RAM & Storage"
         Group    = "Deep Clean"
         Action   = {
@@ -2365,7 +2369,7 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Clean System Logs & Crash Dumps"
-        Desc     = "Loescht Windows-Temp, CBS-Logs, Crash-Dumps und Fehlerbericht-Dateien. Rein diagnostische Dateien -- gefahrlos zu entfernen, gibt oft spürbar Platz frei."
+        Desc     = "Löscht Windows-Temp, CBS-Logs, Crash-Dumps und Fehlerbericht-Dateien. Rein diagnostische Dateien -- gefahrlos zu entfernen, gibt oft spürbar Platz frei."
         Category = "RAM & Storage"
         Group    = "Deep Clean"
         Action   = {
@@ -2525,23 +2529,6 @@ $AllTweaks = @(
                 Where-Object { $_.PSChildName -eq ".Current" } |
                 ForEach-Object { Set-ItemProperty -Path $_.PSPath -Name "(default)" -Value "" -ErrorAction SilentlyContinue; $n++ }
             Write-Log "Windows Sound Scheme disabled (.None, $n event sounds silenced)"
-        }
-    },
-
-    # == GPU TWEAKS (AMD) =================================================
-    [PSCustomObject]@{
-        Name     = "AMD: Disable ULPS (Ultra Low Power State)"
-        Desc     = "Nur AMD: Schaltet ULPS (Ultra Low Power State) ab. ULPS versetzt eine gerade nicht genutzte zweite Grafikkarte (CrossFire, Laptops mit zwei GPUs) in einen tiefen Stromsparzustand; beim Aufwachen kann es kurz stocken. Mit nur einer AMD-Karte ist ein Nutzen nicht belegt. Etwas höherer Stromverbrauch im Leerlauf."
-        Category = "GPU Tweaks"
-        Group    = "AMD"
-        Action   = {
-            if ($IsAMD) {
-                foreach ($k in @(Get-AmdGpuKeys)) {
-                    Set-ItemProperty -Path $k.PSPath -Name "EnableULPS" -Value 0 -Type DWord -ErrorAction SilentlyContinue
-                    Set-ItemProperty -Path $k.PSPath -Name "EnableULPS_NA" -Value 0 -Type DWord -ErrorAction SilentlyContinue
-                }
-                Write-Log "AMD: ULPS disabled"
-            } else { Write-Log "GPU Tweak skipped: no AMD GPU detected ($GPU)" }
         }
     },
 
@@ -2871,7 +2858,7 @@ $RevertActions = @{
         Write-Log "Revert: Telemetry host entries removed from hosts file ($($lines.Count - $clean.Count) lines)"
     }
     "Disable Scheduled Telemetry Tasks" = {
-        foreach ($task in (Get-TelemetryTasks)) { schtasks /Change /TN $task /Enable 2>$null | Out-Null }
+        foreach ($task in (Get-TelemetryTasks -WithRetired)) { schtasks /Change /TN $task /Enable 2>$null | Out-Null }
         Write-Log "Revert: Telemetry scheduled tasks re-enabled"
     }
     "Disable Input & Speech Data Collection" = {
@@ -3004,7 +2991,6 @@ $RevertActions = @{
         Write-Log "Revert: Win32PrioritySeparation restored to default (2)"
     }
     "MMCSS Gaming Profile (High Priority)" = {
-        reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games" /v "GPU Priority" /t REG_DWORD /d 8 /f | Out-Null
         reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games" /v "Priority" /t REG_DWORD /d 2 /f | Out-Null
         reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games" /v "Scheduling Category" /t REG_SZ /d Medium /f | Out-Null
         Write-Log "Revert: MMCSS Gaming profile restored to default"
@@ -3024,20 +3010,7 @@ $RevertActions = @{
         Write-Log "Revert: Windows Update policies removed (auto-update default restored)"
     }
 
-    # == GAMING  --  GPU & DRIVER ============================================
-    "Enable MSI Mode (Message Signaled Interrupts)" = {
-        $gpuDev = $Script:GpuObj
-        if ($gpuDev) {
-            $pnpId   = $gpuDev.PNPDeviceID
-            $regPath = "HKLM\SYSTEM\CurrentControlSet\Enum\$pnpId\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties"
-            # Delete the value rather than writing 0: most current GPU drivers use MSI
-            # by default when the value is absent, so forcing 0 would leave the card on
-            # line-based interrupts -- worse than the untweaked state. Same convention
-            # as the other GPU reverts in this file.
-            reg delete "$regPath" /v MSISupported /f 2>$null
-            Write-Log "Revert: MSI Mode key removed for $($gpuDev.Name) (driver default)"
-        }
-    }
+    # == GAMING  --  GRAPHICS ================================================
     "Enable Hardware-Accelerated GPU Scheduling (HAGS)" = {
         # Back to what was set before the Apply (saved since 1.2.6). Without a saved value the
         # value is removed and Windows decides again -- on current GPUs that is ON (DLSS Frame
@@ -3050,11 +3023,6 @@ $RevertActions = @{
     }
     "Clear Shader Cache" = {
         Write-Log "Revert: Shader Cache cleared  --  nothing to restore (cache rebuilds automatically)"
-    }
-    "Increase GPU Timeout Tolerance (TDR)" = {
-        reg delete "HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" /v TdrDelay /f 2>$null
-        reg delete "HKLM\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" /v TdrDdiDelay /f 2>$null
-        Write-Log "Revert: TDR timeout keys removed (TdrDelay/TdrDdiDelay)"
     }
 
     # == NETWORK  --  LATENCY ================================================
@@ -3264,17 +3232,6 @@ $RevertActions = @{
         Write-Log "Revert: Sound Scheme set back to Windows Default ($n event sounds restored)"
     }
 
-    # == GPU TWEAKS (AMD) =================================================
-    "AMD: Disable ULPS (Ultra Low Power State)" = {
-        if ($IsAMD) {
-            foreach ($k in @(Get-AmdGpuKeys)) {
-                Set-ItemProperty -Path $k.PSPath -Name "EnableULPS" -Value 1 -Type DWord -ErrorAction SilentlyContinue
-                Set-ItemProperty -Path $k.PSPath -Name "EnableULPS_NA" -Value 1 -Type DWord -ErrorAction SilentlyContinue
-            }
-            Write-Log "Revert: AMD ULPS re-enabled"
-        }
-    }
-
     # == POWER PLAN =======================================================
     "Disable USB Selective Suspend" = {
         $n = Reset-PowerSetting "2a737441-1930-4402-8d77-b2bebba308a3" "48e6b7a6-50f5-4782-a5d4-53bb8f07e226"
@@ -3461,8 +3418,9 @@ $CheckFunctions = @{
         # HPET is applied via bcdedit (useplatformtick/disabledynamictick), not the
         # timer-resolution registry key -- so read the real BCD state here. bcdedit
         # prints element names + Yes/No in English regardless of Windows locale.
+        # 1.3.1: a refusal is also text (on stdout) -- only the exit code tells the two apart.
         $b = bcdedit /enum "{current}" 2>$null
-        if (-not $b) { return $null }
+        if ($LASTEXITCODE -ne 0 -or -not $b) { return $null }
         ($b -match 'useplatformtick\s+Yes') -and ($b -match 'disabledynamictick\s+Yes')
     }
     "Allow Global Timer Resolution (Windows 11)"         = { (Get-RegVal "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\kernel" "GlobalTimerResolutionRequests") -eq 1 }
@@ -3496,15 +3454,9 @@ $CheckFunctions = @{
     "Disable Fullscreen Optimizations"   = { (Get-RegVal "HKCU:\System\GameConfigStore" "GameDVR_FSEBehaviorMode") -eq 2 }
     "Disable Automatic Windows Updates" = { (Get-RegVal "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" "NoAutoUpdate") -eq 1 }
 
-    # GAMING GPU
-    "Enable MSI Mode (Message Signaled Interrupts)" = {
-        $g = $Script:GpuObj
-        if (-not $g) { return $null }
-        (Get-RegVal "HKLM:\SYSTEM\CurrentControlSet\Enum\$($g.PNPDeviceID)\Device Parameters\Interrupt Management\MessageSignaledInterruptProperties" "MSISupported") -eq 1
-    }
+    # GAMING GRAPHICS
     "Enable Hardware-Accelerated GPU Scheduling (HAGS)" = { (Get-RegVal "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" "HwSchMode") -eq 2 }
     "Clear Shader Cache"                 = { $null }
-    "Increase GPU Timeout Tolerance (TDR)"    = { (Get-RegVal "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" "TdrDelay") -eq 10 }
 
     # NETWORK
     "Disable Nagle's Algorithm (TCPNoDelay)" = {
@@ -3638,17 +3590,6 @@ $CheckFunctions = @{
         } catch { $null }
     }
 
-    # GPU AMD
-    "AMD: Disable ULPS (Ultra Low Power State)" = {
-        if (-not $IsAMD) { return $null }
-        # Check EVERY AMD card that has an EnableULPS value (the Apply writes to all of
-        # them). On multi-GPU systems (iGPU + dGPU) checking only the first card would
-        # show a false green if another card still has ULPS enabled.
-        $vals = @(Get-AmdGpuKeys | ForEach-Object { Get-RegVal $_.PSPath "EnableULPS" } | Where-Object { $null -ne $_ })
-        if ($vals.Count -eq 0) { return $null }
-        -not ($vals | Where-Object { $_ -ne 0 })
-    }
-
     # POWER PLAN
     # Read ONLY the current AC index (see Get-PowerValueAC) -- searching the whole
     # powercfg output would also hit its static Minimum/Maximum-possible lines.
@@ -3719,7 +3660,7 @@ $Script:UIStrings = @{
     "sw_btn_disable"    = @{ EN = "Disable Selected";      DE = "Auswahl deaktivieren" }
     "sw_btn_enable"     = @{ EN = "Enable Selected";       DE = "Auswahl aktivieren" }
     "sw_btn_refresh"    = @{ EN = "Refresh";               DE = "Aktualisieren" }
-    "sw_btn_close"      = @{ EN = "Close";                 DE = "Schliessen" }
+    "sw_btn_close"      = @{ EN = "Close";                 DE = "Schließen" }
     "sw_loading"        = @{ EN = "Loading startup data...";  DE = "Lade Autostart-Daten..." }
     "sw_legend"         = @{ EN = "items  |  Green = fast (<1s)  |  Orange = medium (1-3s)  |  Red = slow (>3s)  |  Hover Boot Delay for details";
                              DE = "Einträge  |  Grün = schnell (<1s)  |  Orange = mittel (1-3s)  |  Rot = langsam (>3s)  |  Boot-Verzögerung für Details" }
@@ -3744,7 +3685,7 @@ $Script:UIStrings = @{
     "svc_btn_disable"   = @{ EN = "Disable Selected";     DE = "Auswahl deaktivieren" }
     "svc_btn_enable"    = @{ EN = "Enable Selected";      DE = "Auswahl aktivieren" }
     "svc_btn_refresh"   = @{ EN = "Refresh";              DE = "Aktualisieren" }
-    "svc_btn_close"     = @{ EN = "Close";                DE = "Schliessen" }
+    "svc_btn_close"     = @{ EN = "Close";                DE = "Schließen" }
     "svc_found"         = @{ EN = "services found  |  Green = safe to disable  |  Red = system service (caution)";
                              DE = "Dienste gefunden  |  Grün = sicher deaktivierbar  |  Rot = Systemdienst (Vorsicht)" }
     "svc_none_sel"      = @{ EN = "No services selected.";  DE = "Keine Dienste ausgewählt." }
@@ -3754,7 +3695,7 @@ $Script:UIStrings = @{
     # Status words (managers)
     "word_enabled"      = @{ EN = "Enabled";      DE = "Aktiviert" }
     "word_disabled"     = @{ EN = "Disabled";     DE = "Deaktiviert" }
-    "word_running"      = @{ EN = "Running";      DE = "Laeuft" }
+    "word_running"      = @{ EN = "Running";      DE = "Läuft" }
     "word_stopped"      = @{ EN = "Stopped";      DE = "Gestoppt" }
     "word_automatic"    = @{ EN = "Automatic";    DE = "Automatisch" }
     "word_manual"       = @{ EN = "Manual";       DE = "Manuell" }
@@ -3808,7 +3749,7 @@ $TweakDescEN = @{
     "Disable Windows Platform Binary Table (WPBT)" = "Disables execution of the Windows Platform Binary Table, preventing motherboard/OEM firmware from silently injecting programs into Windows at every boot. Pure security tweak."
     "Disable Store Recommended Search Results" = "Locks the Microsoft Store's store.db via file permissions so the Store stops showing recommended/sponsored search results. Fully reversible."
     "Disable File Explorer Automatic Folder Discovery" = "Sets every folder to 'General items' so Explorer stops auto-detecting folder types -- opens large folders noticeably faster. Sign out / restart required."
-    "Run Disk Cleanup"                    = "Runs Windows Disk Cleanup automatically (cleanmgr /VERYLOWDISK) and additionally cleans up old Windows Update components via DISM. One-time action, can take 5-15 minutes -- the window stays usable and the status bar counts the seconds."
+    "Run Disk Cleanup"                    = "Runs Windows Disk Cleanup with a fixed list: temporary files, caches, update leftovers, crash and log files. The Recycle Bin, the Downloads folder, the previous Windows version (Windows.old) and drivers are left alone. Then DISM cleans up old Windows Update components. One-time action, can take 5-15 minutes -- the window stays usable and the status bar counts the seconds."
     "Show File Extensions"                        = "Shows file extensions in Explorer (e.g. .exe, .txt, .jpg). Important for security -- disguised files like 'photo.jpg.exe' become immediately visible."
     "Show Hidden Files"                           = "Shows hidden files and folders in Explorer. Useful for seeing AppData, config files and hidden folders."
     "Disable Reserved Storage"                    = "Disables the reserved storage Windows sets aside for updates (~7 GB). Frees that space on the system drive. Windows then manages updates dynamically."
@@ -3833,7 +3774,7 @@ $TweakDescEN = @{
     "Disable AI in Paint & Notepad"               = "Disables the AI features in Paint (Cocreator, Image Creator, Generative Fill) and in Notepad (Copilot rewrite/summarize) via Microsoft's official policies. Both apps keep working normally."
     "Disable Location Tracking"                   = "Disables the Windows location service system-wide. Apps can no longer request your location."
     "Block Telemetry Hosts (hosts file)"          = "Adds Microsoft telemetry servers to the Windows hosts file, blocking them even if telemetry services are still running. Note: Microsoft Defender reports such entries as 'HostsFileHijack' and may remove them again - the status shows it if that happens."
-    "Disable Scheduled Telemetry Tasks" = "Disables the scheduled Windows tasks that collect and send telemetry and usage data: the compatibility appraiser and the other compatibility tasks (MareBackup, PcaPatchDbTask, StartupAppTask), the Customer Experience Improvement Program (CEIP), disk diagnostics, feedback prompts, the upload of collected error reports and the power efficiency analysis. Tasks this Windows doesn't have are skipped. A big Windows update can switch single ones back on -- the drift check reports it."
+    "Disable Scheduled Telemetry Tasks" = "Disables the scheduled Windows tasks that collect and send telemetry and usage data: the compatibility appraiser and the inventory of installed programs (MareBackup), the Customer Experience Improvement Program (CEIP), disk diagnostics, feedback prompts, the upload of collected error reports and the power efficiency analysis. Tasks this Windows doesn't have are skipped. A big Windows update can switch single ones back on -- the drift check reports it."
     "Disable Input & Speech Data Collection" = "Turns off data collection for input and speech, as under Settings > Privacy: online speech recognition, inking & typing personalization (Windows no longer learns from your typing, handwriting and contacts), 'improve inking and typing', tailored experiences with diagnostic data and feedback prompts (frequency 'Never', from Pro also by policy). Websites can no longer read your language list, and Windows stops tracking which apps you start -- so 'Most used' in Start stays empty. Dictation with Win+H can be limited without online speech recognition. Works on every edition."
     "Disable Remote Assistance" = "Turns off Windows Remote Assistance (System Properties > Remote: 'Allow Remote Assistance connections to this computer'). Nobody can connect to your PC through an invitation any more. Remote Desktop, the Quick Assist app and tools like AnyDesk or TeamViewer are not affected. Works on every edition."
     "Ultimate Performance Plan"                   = "Activates the 'Ultimate Performance' power plan and sets it to always-on: Windows stops throttling CPU cores AND the PC no longer sleeps -- display, disks and system stay on (no timeout). Maximum performance at all times. Increases power consumption. On laptops 'always on' applies only while plugged in."
@@ -3853,10 +3794,8 @@ $TweakDescEN = @{
     "CPU Priority for Games (Win32Priority)"      = "Sets processor scheduling to 'Programs' (Win32PrioritySeparation 0x26): short, variable time slices, and the program in the foreground -- the game -- gets three times as long a turn on the CPU as background processes. That is already the default on Windows Home and Pro (value 2); the tweak makes sure of it in case another tool or the 'Background services' setting changed it. Up to 1.2.9 GameOptimizerPro wrote decimal 26 here by mistake (= 0x1A: long, fixed time slices with no priority for the game) -- applying it again fixes that."
     "MMCSS Gaming Profile (High Priority)"        = "Sets the MMCSS task 'Games' (Multimedia Class Scheduler) to high priority: priority 6 instead of 2, scheduling category 'High' instead of 'Medium'. It only affects threads that register with Windows as a game thread -- only some games and engines do, everything else notices nothing. Audio has an MMCSS task of its own ('Optimize MMCSS Audio Profile'); the tweak doesn't change interrupts."
     "Disable Fullscreen Optimizations"            = "Turns fullscreen optimizations off for all games (values in GameConfigStore), so fullscreen games run exclusive again. According to Microsoft, games with fullscreen optimizations run as fast as in exclusive fullscreen for almost all users, with faster Alt+Tab and working overlays on top -- so there is no general gain. Only helps single, mostly older games with problems; for those Microsoft names the checkbox per game (right-click the .exe > Properties > Compatibility). Microsoft does not document the global switch. In no preset."
-    "Enable MSI Mode (Message Signaled Interrupts)" = "Switches the gaming graphics card to MSI mode (message signaled interrupts) instead of the older line-based interrupts. Current NVIDIA and AMD drivers mostly use MSI on their own already -- then nothing changes. Only if the card still uses line-based interrupts does the interrupt latency drop a little. Restart required."
     "Enable Hardware-Accelerated GPU Scheduling (HAGS)" = "Enables HAGS -- Windows hands GPU scheduling directly to the hardware instead of the software. Reduces CPU overhead and slightly lowers input lag. Needs NVIDIA RTX 2000+ or AMD RX 5000+ and Windows 10 2004+. Usually on already on current Windows 11 PCs; DLSS Frame Generation needs it. Revert puts back what was set before."
-    "Clear Shader Cache"                          = "Clears the NVIDIA/AMD shader cache on disk. Forces fresh shader compilation on next game launch. Useful after driver updates or graphical glitches."
-    "Increase GPU Timeout Tolerance (TDR)"             = "Raises the GPU timeout tolerance (TDR delay 2s -> 10s) so Windows doesn't reset the graphics driver prematurely when the GPU stalls briefly under heavy load. Can prevent black screens / driver resets in demanding games and when overclocking. No FPS gain. Microsoft documents the TDR values as settings for testing and debugging only that end users shouldn't change -- that's why it is in no preset. Only worth it if Windows keeps reporting that the display driver was reset."
+    "Clear Shader Cache"                          = "Clears the shader caches on disk (the DirectX cache of Windows and the caches of the NVIDIA and AMD driver). Games compile their shaders again on the next launch -- that can stutter or load longer once. Only worth it with graphical glitches or driver trouble. Files a program is using right now stay."
     "Disable Nagle's Algorithm (TCPNoDelay)"      = "Sets TcpAckFrequency=1 and TCPNoDelay=1 on every network adapter: Windows acknowledges every TCP packet it receives right away instead of waiting up to 200 ms for a second one (according to Microsoft), and is meant to stop bundling small packets (Nagle -- this value isn't documented for current Windows). That only concerns TCP: games that use TCP (e.g. some MMOs) can lose small delays. Most online shooters use UDP -- there, and in the ping you see, nothing changes. Slightly more network packets."
     "Disable Large Send Offload (LSO)"            = "Disables Large Send Offload on all active network adapters. Can reduce ping spikes on some systems in online games."
     "Disable Network Throttling Index"            = "Disables Windows' network throttling index, which slows down network packets under high CPU load. Most useful for latency-sensitive gaming while the CPU is busy. Also sets SystemResponsiveness to 10 (the smallest value Windows accepts; smaller values are treated like 20)."
@@ -3893,7 +3832,6 @@ $TweakDescEN = @{
     "Optimize MMCSS Audio Profile"                = "Optimizes Multimedia Class Scheduler profile for audio. Sets Latency Sensitive with High scheduling priority. Reduces audio stuttering under CPU load."
     "Set Audio Service High Priority"             = "Gives audio, games and other multimedia tasks more CPU time: SystemResponsiveness goes from 20 to 10, so Windows reserves only 10 % instead of 20 % of the CPU for background tasks. 10 is the smallest value Windows accepts -- smaller values (0 in older versions) are treated like 20 according to Microsoft, i.e. like no tweak at all. Helps against audio dropouts while other processes load the CPU -- noticeable when gaming and streaming at once."
     "Disable Windows Sound Scheme"                = "Disables all Windows system sounds (startup, errors, notifications). No unexpected sound interruptions during gaming or streaming."
-    "AMD: Disable ULPS (Ultra Low Power State)"   = "AMD only: turns off ULPS (Ultra Low Power State). ULPS puts a second graphics card that isn't in use (CrossFire, laptops with two GPUs) into a deep power-saving state; waking it up can cause a short stutter. With a single AMD card a benefit is not proven. Slightly higher power use at idle."
     "Disable USB Selective Suspend"               = "Disables USB Selective Suspend globally. Windows no longer puts USB devices to sleep. Prevents disconnections with USB mice, headsets and controllers under load."
     "Disable USB 3 Link Power Management" = "Turns off the power-saving states of USB 3 links (U1/U2) in every power plan. The link to USB 3 devices (headset DACs, capture cards, external SSDs, VR headsets) no longer has to wake up first -- helps against dropouts and short stutters. Complements 'Disable USB Selective Suspend' (that one puts whole devices to sleep, this one only the link). Windows hides this setting in Power Options. Slightly higher power use."
     "Disable PCI-E Link State Power Management"   = "Disables PCI-E ASPM. Prevents the GPU from putting its PCI Express connection into power saving mode. Reduces GPU latency spikes under load."
@@ -4280,7 +4218,6 @@ Set-Splash "Building the interface ..." 22
                             <StackPanel Name="RamStoragePanel"/>
                             <StackPanel Name="Win11Panel"/>
                             <StackPanel Name="AudioPanel"/>
-                            <StackPanel Name="GpuPanel"/>
                             <StackPanel Name="PowerPanel"/>
                             <TextBlock Name="SearchEmpty" Text="No tweak matches this search." FontSize="13" Foreground="#7d8896" Margin="4,20,0,0" Visibility="Collapsed"/>
                         </StackPanel>
@@ -4393,7 +4330,6 @@ $NetworkPanel   = $Window.FindName("NetworkPanel")
 $RamStoragePanel= $Window.FindName("RamStoragePanel")
 $Win11Panel     = $Window.FindName("Win11Panel")
 $AudioPanel     = $Window.FindName("AudioPanel")
-$GpuPanel       = $Window.FindName("GpuPanel")
 $PowerPanel     = $Window.FindName("PowerPanel")
 $BiosPanel      = $Window.FindName("BiosPanel")
 $BiosPlatformList = $Window.FindName("BiosPlatformList")
@@ -4629,7 +4565,7 @@ $Script:GroupHeaders = @()   # @{ Root; Names; Cat }
 $Script:CatNotices   = @()   # banners hidden while searching
 $Script:OneTimeNames = @($CheckFunctions.Keys | Where-Object { $CheckFunctions[$_].ToString().Trim() -eq '$null' })
 $Script:RestartTweaks = @("Remove Windows Recall", "Disable Dynamic Tick (bcdedit)", "Allow Global Timer Resolution (Windows 11)",
-    "Process Count Reduction (Svchost)", "Enable MSI Mode (Message Signaled Interrupts)", "Enable Hardware-Accelerated GPU Scheduling (HAGS)",
+    "Process Count Reduction (Svchost)", "Enable Hardware-Accelerated GPU Scheduling (HAGS)",
     "Disable Write-Cache Buffer Flushing", "Disable Windows Platform Binary Table (WPBT)", "Disable Memory Compression",
     "Disable Energy-Efficient Ethernet", "Disable Interrupt Moderation")
 # Take effect after signing out and in (a restart does it too)
@@ -4657,7 +4593,6 @@ function New-TweakRow {
     $U = $Script:UI
     $name = $Tweak.Name
     $isWin11Only = ($Tweak.Category -eq "Windows 11") -and (-not $IsWin11)
-    $isWrongGPU  = ($Tweak.Group -eq "AMD") -and (-not $IsAMD)
     # Policies Windows only reads on Enterprise / Education -- not selectable on Home / Pro
     $isEntOnly   = ($Script:EnterpriseOnly -contains $name) -and (-not (Test-EnterpriseEdition))
     $isProOnly   = ($Script:ProOnly -contains $name) -and (Test-HomeEdition)
@@ -4699,7 +4634,6 @@ function New-TweakRow {
     $badges = New-VStack @(); $badges.VerticalAlignment = 'Center'; $badges.MinWidth = 96
     if ($Script:AppRemovals -contains $name)   { $badges.Children.Add((New-Badge 'removes app' $U.AMBER (Mix-Hex $U.CARD $U.AMBER 0.14) 0xE74D)) | Out-Null }
     if ($Script:RestartTweaks -contains $name) { $badges.Children.Add((New-Badge 'restart' $U.AMBER (Mix-Hex $U.CARD $U.AMBER 0.14) 0xE7BA)) | Out-Null }
-    if ($isWrongGPU)  { $badges.Children.Add((New-Badge 'AMD only' $U.SLATE $U.CARD2 0xE7BA)) | Out-Null }
     if ($isEntOnly)   { $badges.Children.Add((New-Badge 'Enterprise only' $U.SLATE $U.CARD2 0xE7BA)) | Out-Null }
     if ($isProOnly)   { $badges.Children.Add((New-Badge 'Pro and up' $U.SLATE $U.CARD2 0xE7BA)) | Out-Null }
     if ($isWin11Only) { $badges.Children.Add((New-Badge 'Windows 11 only' $U.SLATE $U.CARD2 0xE7BA)) | Out-Null }
@@ -4708,7 +4642,7 @@ function New-TweakRow {
     $badges.Children.Add($active) | Out-Null
     [Windows.Controls.Grid]::SetColumn($badges, 3); $grid.Children.Add($badges) | Out-Null
 
-    if ($isWin11Only -or $isWrongGPU -or $isEntOnly -or $isProOnly) { $cb.IsEnabled = $false; $card.Opacity = 0.55 }
+    if ($isWin11Only -or $isEntOnly -or $isProOnly) { $cb.IsEnabled = $false; $card.Opacity = 0.55 }
     $card.Child = $grid
 
     $CheckBoxMap[$name]           = $cb
@@ -4767,14 +4701,13 @@ function Set-DescLanguage {
 # CATEGORY TABS, SEARCH, COUNTERS
 # =============================================================================
 $Script:Cats = @(
-    @{ Key = 'Windows';       Label = 'Windows';       Color = $Script:UI.WIN;    Panel = $WindowsPanel }
-    @{ Key = 'Gaming';        Label = 'Gaming';        Color = $Script:UI.AMBER;  Panel = $GamingPanel }
-    @{ Key = 'Network';       Label = 'Network';       Color = $Script:UI.CYAN;   Panel = $NetworkPanel }
-    @{ Key = 'RAM & Storage'; Label = 'RAM & Storage'; Color = $Script:UI.GREEN;  Panel = $RamStoragePanel }
-    @{ Key = 'Windows 11';    Label = 'Windows 11';    Color = $Script:UI.WIN11;  Panel = $Win11Panel }
-    @{ Key = 'Audio';         Label = 'Audio';         Color = $Script:UI.VIOLET; Panel = $AudioPanel }
-    @{ Key = 'GPU Tweaks';    Label = 'GPU';           Color = $Script:UI.NV;     Panel = $GpuPanel }
-    @{ Key = 'Power Plan';    Label = 'Power';         Color = $Script:UI.ORANGE; Panel = $PowerPanel }
+    @{ Key = 'Windows';       Icon = 0xE7F8; Label = 'Windows';       Color = $Script:UI.WIN;    Panel = $WindowsPanel }
+    @{ Key = 'Gaming';        Icon = 0xE7FC; Label = 'Gaming';        Color = $Script:UI.AMBER;  Panel = $GamingPanel }
+    @{ Key = 'Network';       Icon = 0xE839; Label = 'Network';       Color = $Script:UI.CYAN;   Panel = $NetworkPanel }
+    @{ Key = 'RAM & Storage'; Icon = 0xEDA2; Label = 'RAM & Storage'; Color = $Script:UI.GREEN;  Panel = $RamStoragePanel }
+    @{ Key = 'Windows 11';    Icon = 0xE7F4; Label = 'Windows 11';    Color = $Script:UI.WIN11;  Panel = $Win11Panel }
+    @{ Key = 'Audio';         Icon = 0xE767; Label = 'Audio';         Color = $Script:UI.VIOLET; Panel = $AudioPanel }
+    @{ Key = 'Power Plan';    Icon = 0xE945; Label = 'Power';         Color = $Script:UI.ORANGE; Panel = $PowerPanel }
 )
 $Script:CurrentCat = 'Windows'
 
@@ -4951,14 +4884,6 @@ foreach ($c in $Script:Cats) {
              else { New-Banner "Windows 10 detected (build $OSBuild) -- these tweaks need Windows 11 and are disabled." $Script:UI.AMBER 0xE7BA -DE "Windows 10 erkannt (Build $OSBuild) -- diese Tweaks brauchen Windows 11 und sind deaktiviert." }
         $panel.Children.Add($n) | Out-Null; $Script:CatNotices += $n
     }
-    if ($c.Key -eq 'GPU Tweaks') {
-        # NVIDIA keeps its driver settings in its own profile database (NVIDIA app / Control
-        # Panel), not in registry values a script could set -- so this tab is AMD only.
-        $n = if ($IsAMD) { New-Banner "$GPU detected -- the AMD driver tweaks below are available." $Script:UI.RED 0xE7F4 -DE "$GPU erkannt -- die AMD-Treiber-Tweaks unten sind verfügbar." }
-             elseif ($IsNVIDIA) { New-Banner "$GPU detected -- these tweaks are for AMD cards only. NVIDIA keeps its driver settings in the NVIDIA app, not in the registry." $Script:UI.NV 0xE7F4 -DE "$GPU erkannt -- diese Tweaks gelten nur für AMD-Karten. NVIDIA speichert seine Treiber-Einstellungen in der NVIDIA App, nicht in der Registry." }
-             else { New-Banner "$GPU detected -- these tweaks are for AMD cards only." $Script:UI.AMBER 0xE7F4 -DE "$GPU erkannt -- diese Tweaks gelten nur für AMD-Karten." }
-        $panel.Children.Add($n) | Out-Null; $Script:CatNotices += $n
-    }
     if ($c.Key -eq 'Network') {
         try {
             $ns = Get-NetSummary
@@ -5079,12 +5004,12 @@ function Save-SvcOriginal($Map) {
 # as "? <name>" lines. Revert all doesn't set them back on its own; it ticks the ones still active
 # for the user to check. An Apply that applies one of them again makes it a normal entry.
 function Read-Baseline {
-    $r = @{ Version = $null; Names = @(); Legacy = @() }
+    $r = @{ Version = $null; Names = @(); Legacy = @(); Retired = @() }   # Retired: see $Script:RetiredTracked
     if (-not (Test-Path $Script:BaselineFile)) { return $r }
     try { $lines = @(Get-Content $Script:BaselineFile -ErrorAction Stop) } catch { return $r }
     $map = $Script:RenamedTweaks
     $known = @($AllTweaks | ForEach-Object { $_.Name })
-    $names = @(); $legacy = @()
+    $names = @(); $legacy = @(); $retired = @()
     foreach ($l in $lines) {
         $t = "$l".Trim()
         if (-not $t) { continue }
@@ -5093,19 +5018,23 @@ function Read-Baseline {
         $old = $t.StartsWith('?')
         if ($old) { $t = $t.Substring(1).Trim() }
         if ($map -and $map.ContainsKey($t)) { $t = $map[$t] }
-        if ($known.Count -and $known -notcontains $t) { continue }     # removed in a later version
+        if ($known.Count -and $known -notcontains $t) {                # removed in a later version
+            if (-not $old -and $Script:RetiredTracked -contains $t) { $retired += $t }
+            continue
+        }
         if ($old) { $legacy += $t } else { $names += $t }
     }
-    if (-not $r.Version) { $legacy = @($names) + @($legacy); $names = @() }   # written by 1.2.5 or older
+    if (-not $r.Version) { $legacy = @($names) + @($legacy); $names = @(); $retired = @() }   # written by 1.2.5 or older
     $r.Names  = @($names | Select-Object -Unique)
+    $r.Retired = @($retired | Select-Object -Unique)
     $r.Legacy = @($legacy | Select-Object -Unique | Where-Object { $r.Names -notcontains $_ })
     $r
 }
-function Write-Baseline([string[]]$Names, [string[]]$Legacy = @()) {
+function Write-Baseline([string[]]$Names, [string[]]$Legacy = @(), [string[]]$Retired = @()) {
     try {
         $dir = Split-Path $Script:BaselineFile
         if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-        $n  = @($Names | Where-Object { $_ } | Select-Object -Unique)
+        $n  = @(@($Names) + @($Retired) | Where-Object { $_ } | Select-Object -Unique)
         $lg = @($Legacy | Where-Object { $_ -and $n -notcontains $_ } | Select-Object -Unique | ForEach-Object { "? $_" })
         Set-Content -Path $Script:BaselineFile -Value (@("# GameOptimizerPro v$($Script:AppVersion)") + $n + $lg) -Encoding UTF8 -ErrorAction Stop
         $true
@@ -5117,7 +5046,7 @@ function Save-Baseline {
     param([string[]]$Add, [switch]$Quiet)
     $b = Read-Baseline
     $names = @(@($b.Names) + @($Add | Where-Object { $_ }) | Select-Object -Unique)
-    if ((Write-Baseline $names $b.Legacy) -and -not $Quiet) { Write-Log "Baseline saved ($($names.Count) tweaks applied by this app$(if ($b.Legacy.Count) { ", $(@($b.Legacy | Where-Object { $names -notcontains $_ }).Count) from an older record" }))" }
+    if ((Write-Baseline $names $b.Legacy $b.Retired) -and -not $Quiet) { Write-Log "Baseline saved ($($names.Count) tweaks applied by this app$(if ($b.Legacy.Count) { ", $(@($b.Legacy | Where-Object { $names -notcontains $_ }).Count) from an older record" }))" }
 }
 
 # The user declined re-applying these at launch, or set them back: stop tracking them, so the
@@ -5127,7 +5056,7 @@ function Remove-FromBaseline([string[]]$Names, [string]$Why = 're-apply declined
     $b = Read-Baseline
     $keep    = @($b.Names | Where-Object { $Names -notcontains $_ })
     $keepOld = @($b.Legacy | Where-Object { $Names -notcontains $_ })
-    if (Write-Baseline $keep $keepOld) { Write-Log "Baseline: no longer tracking ($Why): $($Names -join ', ')" }
+    if (Write-Baseline $keep $keepOld $b.Retired) { Write-Log "Baseline: no longer tracking ($Why): $($Names -join ', ')" }
 }
 
 # Current status of one tweak, read fresh ($true only when its check says so)
@@ -5145,6 +5074,15 @@ function Test-SystemProtection {
     $vol = try { "$((Get-WmiSafe "SELECT DeviceID FROM Win32_Volume WHERE DriveLetter='$env:SystemDrive'" | Select-Object -First 1).DeviceID)" } catch { '' }
     $guid = if ($vol -match '(\{[0-9a-fA-F-]+\})') { $matches[1] } else { $null }
     [bool]@($list | Where-Object { ($guid -and "$_".IndexOf($guid, [StringComparison]::OrdinalIgnoreCase) -ge 0) -or "$_".IndexOf("($env:SystemDrive", [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count
+}
+
+# The part of the Apply question about cleanups: they delete files for good, and the registry backup
+# the question mentions doesn't bring files back. '' = none of them ticked.
+function Get-CleanupNote([string[]]$Names) {
+    $c = @($Names | Where-Object { $Script:OneTimeNames -contains $_ -and $_ -ne 'Flush DNS Cache' })
+    if (-not $c.Count) { return '' }
+    "`n`nCan't be undone -- these delete files for good, the registry backup doesn't bring them back:`n  - " + ($c -join "`n  - ") +
+    $(if ($c -contains 'Empty Recycle Bin') { "`nThe Recycle Bin is emptied on ALL drives, your own files in it included -- look into it first." } else { '' })
 }
 
 function Get-DriftedTweaks {
@@ -6220,7 +6158,7 @@ function Build-PresetsPage {
 
     $defs = @(
         @{ Name = 'Minimal';    Color = $U.GREEN; Fg = '#ffffff'; Desc = 'Safe basics only: privacy, gaming priority, network latency. No app removal, nothing you would miss. Ideal first run.'; DescDE = 'Nur sichere Grundlagen: Datenschutz, Gaming-Priorität, Netzwerk-Latenz. Keine App-Entfernung, nichts, was du vermissen würdest. Ideal für den ersten Lauf.' }
-        @{ Name = 'Balanced';   Color = $U.AMBER; Fg = '#1a1205'; Desc = 'Minimal + Ultimate Performance, timer, GPU and audio tweaks, light debloat (Copilot, Recall, tips & ads) and the Windows AI and privacy switches. The recommended all-round setup.'; DescDE = 'Minimal + Ultimate Performance, Timer-, GPU- und Audio-Tweaks, leichtes Debloat (Copilot, Recall, Tipps & Werbung) und die Windows-KI- und Datenschutz-Schalter. Die empfohlene Allround-Einstellung.' }
+        @{ Name = 'Balanced';   Color = $U.AMBER; Fg = '#1a1205'; Desc = 'Minimal + Ultimate Performance, timer and audio tweaks, GPU scheduling (HAGS), light debloat (Copilot, Recall, tips & ads) and the Windows AI and privacy switches. The recommended all-round setup.'; DescDE = 'Minimal + Ultimate Performance, Timer- und Audio-Tweaks, GPU-Planung (HAGS), leichtes Debloat (Copilot, Recall, Tipps & Werbung) und die Windows-KI- und Datenschutz-Schalter. Die empfohlene Allround-Einstellung.' }
         @{ Name = 'Aggressive'; Color = $U.RED;   Fg = '#ffffff'; Desc = 'Balanced + Xbox / OneDrive removal, no background Store apps, no drivers from Windows Update, no hibernation, no memory compression, the hosts-file telemetry block. For experienced users -- removed apps come back through the Microsoft Store or System Restore.'; DescDE = 'Balanced + Entfernen von Xbox / OneDrive, keine Store-Apps im Hintergrund, keine Treiber über Windows Update, kein Ruhezustand, keine Speicherkomprimierung, die Telemetrie-Sperre in der hosts-Datei. Für erfahrene Nutzer -- entfernte Apps kommen über den Microsoft Store oder die Systemwiederherstellung zurück.' }
     )
     $grid = New-Object Windows.Controls.Grid; $grid.Margin = Th 0, 0, -14, 0
@@ -6280,12 +6218,11 @@ function Build-PresetsPage {
     $cg = New-Object Windows.Controls.Grid; $cg.Margin = Th 0, 0, -12, 0
     foreach ($i in 0..3) { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = New-Object Windows.GridLength(1, [Windows.GridUnitType]::Star); $cg.ColumnDefinitions.Add($cd) }
     foreach ($i in 0, 1) { $rd = New-Object Windows.Controls.RowDefinition; $rd.Height = [Windows.GridLength]::Auto; $cg.RowDefinitions.Add($rd) }
-    $icons = @(0xE7F8, 0xE7FC, 0xE839, 0xEDA2, 0xE7F4, 0xE767, 0xEEA1, 0xE945)
     for ($i = 0; $i -lt $Script:Cats.Count; $i++) {
         $c = $Script:Cats[$i]; $catKey = $c.Key
         $cnt = New-Text '' 12.5 $c.Color 'SemiBold'; $cnt.HorizontalAlignment = 'Right'
         $hdr = New-Object Windows.Controls.Grid; $hdr.Margin = Th 0, 0, 0, 8
-        $hdr.Children.Add((New-HStack @((New-Icon $icons[$i] 14 $c.Color @(0, 0, 9, 0)), (New-Text $c.Label 13 $U.TEXT 'SemiBold')))) | Out-Null
+        $hdr.Children.Add((New-HStack @((New-Icon $c.Icon 14 $c.Color @(0, 0, 9, 0)), (New-Text $c.Label 13 $U.TEXT 'SemiBold')))) | Out-Null
         $hdr.Children.Add($cnt) | Out-Null
         $bar = New-Bar 0 $c.Color 4
         $card = New-Card (New-VStack @($hdr, $bar)) @(0, 0, 12, 12) @(14, 12, 14, 12)
@@ -6416,8 +6353,7 @@ $Script:PresetBalanced = $Script:PresetMinimal + @(
     "Optimize Visual Effects (Performance Mode)","Disable Startup App Delay","Disable Bing in Windows Search",
     "Disable Store Recommended Search Results","Disable File Explorer Automatic Folder Discovery",
     "Disable Xbox Game Bar",
-    "Enable MSI Mode (Message Signaled Interrupts)","Enable Hardware-Accelerated GPU Scheduling (HAGS)",
-    "AMD: Disable ULPS (Ultra Low Power State)",
+    "Enable Hardware-Accelerated GPU Scheduling (HAGS)",
     "Disable Audio Enhancements","Optimize MMCSS Audio Profile","Set Audio Service High Priority","Disable Windows Sound Scheme",
     "Disable Large Send Offload (LSO)","Disable Network Adapter Power Saving","Disable Energy-Efficient Ethernet",
     "Disable Sticky Keys","Enable Dark Mode","Disable Transparency Effects",
@@ -6447,9 +6383,9 @@ $Script:PresetAggressive = $Script:PresetBalanced + @(
 # Scheduled Defragmentation' (on SSDs it only stops the weekly retrim).
 # 1.2.8: 'Disable Write-Cache Buffer Flushing' left Aggressive (a power cut or a hard reset after
 # a freeze can lose data and damage the file system -- it asks first when ticked by hand),
-# 'Disable Dynamic Tick (bcdedit)' and 'Increase GPU Timeout Tolerance (TDR)' left Balanced
-# (Microsoft documents both as settings for debugging / testing only), and 'Block Telemetry
-# Hosts' moved from Balanced to Aggressive (Microsoft Defender reports it as HostsFileHijack).
+# 'Disable Dynamic Tick (bcdedit)' left Balanced (Microsoft documents it as a setting for
+# debugging only), and 'Block Telemetry Hosts' moved from Balanced to Aggressive (Microsoft
+# Defender reports it as HostsFileHijack).
 # 1.2.10: 'Disable Fullscreen Optimizations' left Minimal (Microsoft measured them as fast as
 # exclusive fullscreen for almost everyone) and 'Disable Prefetch & Superfetch' left Balanced
 # (Microsoft: SysMain and app launch prefetching make Windows and apps start faster).
@@ -6551,7 +6487,7 @@ function New-RestorePoint([string]$Description) {
         else { Set-ItemProperty -Path $srKey -Name "SystemRestorePointCreationFrequency" -Value $oldFreq -Type DWord -ErrorAction SilentlyContinue }
     }
 }
-# Long external tools (DISM /ResetBase can take 5-15 minutes) run hidden while the window
+# Long external tools (DISM can take 5-15 minutes) run hidden while the window
 # keeps answering and the status bar counts the seconds -- no "Not responding". Stops the
 # tool after $TimeoutSec and throws, so the Apply reports it. Returns the exit code.
 function Invoke-ProcessWithUi([string]$FilePath, [string]$Arguments, [string]$What, [int]$TimeoutSec = 1800, [switch]$Visible) {
@@ -6726,12 +6662,13 @@ $BtnApply.Add_Click({
         $found = @(try { Get-BloatApps | ForEach-Object { $_.Name -replace '^Microsoft\.', '' } | Select-Object -Unique } catch { })
         $bloatNote = "`n`n'Remove Other Bloatware' removes on this PC: " + $(if ($found.Count) { (@($found | Select-Object -First 14) -join ', ') + $(if ($found.Count -gt 14) { " and $($found.Count - 14) more" }) } else { "nothing (none of those apps is installed)" })
     }
+    $cleanNote = Get-CleanupNote @($selected | ForEach-Object { $_.Name })
     $skipNote = if ($already.Count) { "`n`n$($already.Count) ticked tweak(s) are already active and are left as they are." } else { "" }
     $confirm = [System.Windows.MessageBox]::Show(
-        "Apply $($selected.Count) tweak(s)?`n`n$safetyNote$bloatNote$skipNote",
+        "Apply $($selected.Count) tweak(s)?`n`n$safetyNote$bloatNote$cleanNote$skipNote",
         "GameOptimizerPro -- Confirm",
         [System.Windows.MessageBoxButton]::YesNo,
-        $(if ($removals.Count) { [System.Windows.MessageBoxImage]::Warning } else { [System.Windows.MessageBoxImage]::Question })
+        $(if ($removals.Count -or $cleanNote) { [System.Windows.MessageBoxImage]::Warning } else { [System.Windows.MessageBoxImage]::Question })
     )
     if ($confirm -ne [System.Windows.MessageBoxResult]::Yes) { return }
 
@@ -6939,7 +6876,7 @@ $BtnRevertAll.Add_Click({
         $done++
     }
     $retired = 0
-    try { $retired = Remove-RetiredTweakValues } catch { Write-Log "Retired tweak values could not be removed: $_" }
+    try { $retired = Remove-RetiredTweakValues $bl.Retired } catch { Write-Log "Retired tweak values could not be removed: $_" }
 
     # The record keeps only what could not be set back. Keeping the rest would make the drift
     # check on the NEXT launch offer to re-apply exactly what the user just undid.

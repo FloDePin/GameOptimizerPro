@@ -6,6 +6,32 @@ All notable changes to GameOptimizerPro (the PowerShell edition), newest first. 
 
 ---
 
+## [1.3.1] — 2026-12-03
+
+A clean-up release after a fourth audit: GameOptimizerPro sticks to Windows itself. 105 tweaks, presets 17 / 66 / 82.
+
+- **No more "tweaks were reset" message every few days** — *Disable Scheduled Telemetry Tasks* also switched off two Windows tasks that send nothing (*PcaPatchDbTask* updates the compatibility database, *StartupAppTask* shows a notice about too many startup entries). Windows kept switching the first one back on, and the app reported that at the next start. Both are left alone now; *Revert* still switches them back on.
+- **GPU tweaks removed** — *Enable MSI Mode*, *Increase GPU Timeout Tolerance (TDR)*, *AMD: Disable ULPS* and the "GPU Priority" value of the MMCSS gaming profile are gone, and with them the GPU tab. Current drivers already use MSI, Microsoft documents the TDR values for testing only and "GPU Priority" as not used yet, and ULPS never showed a gain with a single card. Already applied? *Revert all* removes the TDR values and switches ULPS back on if this app switched it off. *Enable Hardware-Accelerated GPU Scheduling (HAGS)*, a Windows setting, and *Clear Shader Cache* stay.
+- **If you ever reverted *Enable MSI Mode*** — up to 1.3 its revert deleted a value that the graphics driver itself had set, which can put the card on older line-based interrupts. Installing the graphics driver again puts it back. Nothing to do if you only applied it, or never touched it.
+- **Cleanups say what they delete for good** — the question before *Apply* now lists every ticked cleanup by name under "Can't be undone", with an extra warning that *Empty Recycle Bin* empties the bin on all drives.
+- **Run Disk Cleanup is safe now** — it used Windows' "very low disk space" mode, which deletes whatever Windows or the last manual run had ticked: that can include the Recycle Bin and, on some Windows versions, the Downloads folder. It now cleans a fixed list (temporary files, caches, update leftovers, crash and log files) and leaves the Recycle Bin, Downloads, the previous Windows version and drivers alone. Installed updates can still be uninstalled afterwards.
+- **Clear Shader Cache finds the caches** — current NVIDIA drivers keep most of theirs in *LocalLow*, AMD drivers in folders of their own; both were missed. The settings of the AMD software stay.
+- **Dynamic Tick status** — shows "unknown" instead of "inactive" when Windows refuses to read the boot settings.
+
+<details>
+<summary><b>Development log — 1.3.1</b></summary>
+
+- **Audit** — every action, revert and status check read again line by line, every claim compared with Microsoft's documentation, the app's record on a real PC compared with what Windows had really changed back (read only).
+- **PcaPatchDbTask** — its run times on a PC where the tweak was active show that it was switched on again; `PcaSvc.dll` (the Program Compatibility Assistant service) names the task.
+- **MSI revert** — the INF of the current NVIDIA driver writes `MSISupported = 1` itself, so a missing value is not the driver's default. For the same reason *Revert all* does not touch the value.
+- **ULPS** — other tools set the same value, so *Revert all* only switches it back on where the app's own record says that this app switched it off. The record keeps that entry although the tweak is gone.
+- **Disk Cleanup** — Microsoft's documented way for a fixed selection (`StateFlagsNNNN` + `cleanmgr /sagerun:NNNN`); the ticks are removed again right after. DISM runs without `/ResetBase`.
+- **Tests** — new scenarios: no tweak writes to the graphics driver or card, ULPS / TDR / MSI left by older versions, the two compatibility tasks, the categories Disk Cleanup really gets, driver shader caches, unreadable boot settings, the text of the cleanup warning. One new script runs all tests and compares versions, hashes, counts in both READMEs and the presets in one go. Both test PCs, the unit tests and the offscreen app test pass; the real system unchanged.
+
+</details>
+
+---
+
 ## [1.3] — 2026-11-27
 
 - **Explanations in German everywhere** — "Info: DE" now also switches the explanations on every page, not only the tweak descriptions and the BIOS Guide: the dashboard (optimization score, monitor, memory integrity / VBS / drive encryption, live monitor, ping test, snapshot, safety net), the Presets page, Backups & Log, the notices on the tweak tabs, the status tooltips of the tweaks, and the descriptions and messages in the Services and Startup Manager. Names, buttons and labels stay English.

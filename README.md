@@ -3,7 +3,7 @@
 # ⚡ GameOptimizerPro
 
 **Windows & gaming optimizer in a single PowerShell script.**<br>
-108 tweaks — every setting can be undone, and you can see which ones are active.
+105 tweaks — every setting can be undone, and you can see which ones are active.
 
 [![Release](https://img.shields.io/github/v/release/FloDePin/GameOptimizerPro?style=flat-square&color=e53935&label=release)](https://github.com/FloDePin/GameOptimizerPro/releases/latest)
 [![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=flat-square&logo=windows)](#-requirements)
@@ -40,8 +40,8 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 
 ## ✨ Why GameOptimizerPro
 
-- ↩️ **Every setting can be undone** — each of the 108 tweaks has its own revert back to the Windows default — everything the app applied at once (*Revert all*; settings you made yourself stay) or just the ones you tick (*Revert selected*). Only two kinds are one-way: app removals (they come back through the Microsoft Store or System Restore) and the cleanups (deleted cache files stay deleted).
-- 🟢 **You see what is active** — 98 tweaks have a live status check read straight from Windows (registry, services, power plan), not from a list of what you once clicked.
+- ↩️ **Every setting can be undone** — each of the 105 tweaks has its own revert back to the Windows default — everything the app applied at once (*Revert all*; settings you made yourself stay) or just the ones you tick (*Revert selected*). Only two kinds are one-way: app removals (they come back through the Microsoft Store or System Restore) and the cleanups (deleted files stay deleted — the question before *Apply* lists them by name).
+- 🟢 **You see what is active** — 95 tweaks have a live status check read straight from Windows (registry, services, power plan), not from a list of what you once clicked.
 - 🔄 **Notices when Windows resets your tweaks** — updates like to switch things back. At start the app compares with your last Apply and offers to re-apply what was reverted.
 - 🛟 **Safety net before every change** — a `.reg` backup of every affected key before every Apply and Revert, plus a System Restore point whenever apps are removed.
 - 🧾 **Honest descriptions** — every tweak says what it does, what it costs and where Windows ignores it (e.g. policies that only work on Enterprise / Education).
@@ -65,16 +65,15 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 | Category | Tweaks | Examples |
 |---|:---:|---|
 | 🪟 Windows | 53 | Debloat (Copilot, Recall, OneDrive, suggested apps, tips & ads), telemetry & privacy, the Windows AI switches, Windows Update control, background apps, Ultimate Performance, timer (dynamic tick), quality of life |
-| 🎮 Gaming | 9 | Game Mode, MMCSS, CPU priority, fullscreen optimizations, MSI mode, HAGS, GPU timeout (TDR) |
+| 🎮 Gaming | 7 | Game Mode, MMCSS, CPU priority, fullscreen optimizations, the Windows switch for GPU scheduling (HAGS), shader cache |
 | 🌐 Network | 11 | Nagle, LSO, network throttling, DNS (Cloudflare / Google, IPv4 + IPv6), TCP auto-tuning, Energy-Efficient Ethernet, interrupt moderation, adapter power saving |
 | 💾 RAM & Storage | 14 | Page file, memory compression, TRIM, write cache, hibernation + **Deep Clean** (6 cleanups, each shows the MB it freed) |
 | 🪟 Windows 11 | 7 | Classic right-click menu, left taskbar, widgets, Start recommendations, End Task, Dynamic Lighting |
 | 🔊 Audio | 4 | Audio enhancements, MMCSS audio, audio service priority, sound scheme |
-| 🖥️ GPU | 1 | AMD: ULPS (Ultra Low Power State). NVIDIA keeps its driver settings in the NVIDIA app, not in the registry |
 | ⚡ Power | 9 | USB / USB 3 / PCIe power saving, disk and system sleep, wake timers, display timeout, CPU min / max state |
 
 <details>
-<summary><b>Show all 108 tweaks</b></summary>
+<summary><b>Show all 105 tweaks</b></summary>
 
 **🪟 Windows (53)**
 
@@ -86,10 +85,10 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 - *Quality of Life:* Show File Extensions · Show Hidden Files · Disable Reserved Storage · Disable Storage Sense · Num Lock on Startup · Disable Lock Screen · Enable Long Paths
 - *Mouse & UI:* Disable Mouse Acceleration · Disable Sticky Keys · Enable Dark Mode · Disable Transparency Effects · Alt+Tab Without Browser Tabs
 
-**🎮 Gaming (9)**
+**🎮 Gaming (7)**
 
 - *In-Game Boosts:* Enable Game Mode · Disable Xbox Game Bar · CPU Priority for Games (Win32Priority) · MMCSS Gaming Profile (High Priority) · Disable Fullscreen Optimizations
-- *GPU & Driver:* Enable MSI Mode (Message Signaled Interrupts) · Enable Hardware-Accelerated GPU Scheduling (HAGS) · Clear Shader Cache · Increase GPU Timeout Tolerance (TDR)
+- *Graphics:* Enable Hardware-Accelerated GPU Scheduling (HAGS) · Clear Shader Cache
 
 **🌐 Network (11)**
 
@@ -118,10 +117,6 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 - *Latency & Quality:* Disable Audio Enhancements · Optimize MMCSS Audio Profile · Set Audio Service High Priority
 - *System Sounds:* Disable Windows Sound Scheme
 
-**🖥️ GPU (1)**
-
-- *AMD:* AMD: Disable ULPS (Ultra Low Power State)
-
 **⚡ Power (9)**
 
 - *USB & PCI:* Disable USB Selective Suspend · Disable USB 3 Link Power Management · Disable PCI-E Link State Power Management
@@ -137,8 +132,8 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 | Preset | Tweaks | For whom |
 |---|:---:|---|
 | 🟢 **Minimal** | 17 | Safe basics: privacy, gaming priority, network latency. No app removal — the ideal first run. |
-| 🟠 **Balanced** | 68 | Minimal + Ultimate Performance, timer, GPU and audio tweaks, light debloat (Copilot, Recall, tips & ads) and the Windows AI and privacy switches. The recommended all-round setup. |
-| 🔴 **Aggressive** | 84 | Balanced plus Xbox and OneDrive removal, no background Store apps, no drivers from Windows Update, no hibernation, no memory compression, the telemetry block in the hosts file. For experienced users. Tweaks Microsoft documents as debugging settings (dynamic tick, GPU timeout), *Disable Write-Cache Buffer Flushing* (risk of data loss) and two that Microsoft measured as making things slower or no faster (Prefetch / SysMain off, fullscreen optimizations off) are in no preset. |
+| 🟠 **Balanced** | 66 | Minimal + Ultimate Performance, timer and audio tweaks, GPU scheduling (HAGS), light debloat (Copilot, Recall, tips & ads) and the Windows AI and privacy switches. The recommended all-round setup. |
+| 🔴 **Aggressive** | 82 | Balanced plus Xbox and OneDrive removal, no background Store apps, no drivers from Windows Update, no hibernation, no memory compression, the telemetry block in the hosts file. For experienced users. A tweak Microsoft documents as a debugging setting (dynamic tick), *Disable Write-Cache Buffer Flushing* (risk of data loss) and two that Microsoft measured as making things slower or no faster (Prefetch / SysMain off, fullscreen optimizations off) are in no preset. |
 
 A preset only ticks the boxes — you review the list and click **Apply selected** yourself. Tweaks that are already active are left as they are. On purpose in no preset: turning off automatic Windows updates or TCP auto-tuning, the scheduled drive optimization, holding feature updates, the DNS providers and a few matters of taste.
 
