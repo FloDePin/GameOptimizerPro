@@ -6,6 +6,22 @@ All notable changes to GameOptimizerPro (the PowerShell edition), newest first. 
 
 ---
 
+## [1.3.3] — 2026-12-10
+
+Checked after the December 2026 Windows update (KB5135566, build 26300.10248). No new tweaks, nothing removed: 105 tweaks, presets 17 / 66 / 82.
+
+- **Clearer note on *Disable Windows Search Indexing*** — since the November 2026 update ([KB5132057](https://support.microsoft.com/en-us/servicing/os/windows-11/2026/11/kb5132057-windows-11-25h2-26h2-update)), a File Explorer search from *This PC* also goes through the search index. The description now says that without the index, file search in File Explorer is much slower, and that indexing is better left on if you search for files there often.
+
+<details>
+<summary><b>Development log — 1.3.3</b></summary>
+
+- **Checked after [KB5135566](https://support.microsoft.com/en-us/servicing/os/windows-11/2026/12/kb5135566-windows-11-24h2-25h2-26h2-security-update)** (December 8, build 26300.10248) on the dev PC, read only: the update reset none of the applied tweaks, and its release notes touch no registry value, policy, service or task the app uses. The new Windows Search is rolling out gradually, English first — whether it honours *Disable Bing in Windows Search* can't be checked on this PC yet.
+- **Tests** — unit tests, both test PCs and the offscreen app test pass on the new build; the real system unchanged.
+
+</details>
+
+---
+
 ## [1.3.2] — 2026-12-03
 
 Fixes from a second complete read of the code. No new tweaks, nothing removed: 105 tweaks, presets 17 / 66 / 82.

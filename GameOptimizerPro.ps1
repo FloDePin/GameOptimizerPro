@@ -9,7 +9,7 @@
 .AUTHOR
     FloDePin
 .VERSION
-    1.3.2
+    1.3.3
 #>
 
 $ErrorActionPreference = "Continue"
@@ -19,7 +19,7 @@ $ErrorActionPreference = "Continue"
 # startup/close log lines all derive from this, so a version bump only needs
 # to change this ONE value (keep it in sync with the .VERSION block above).
 # -----------------------------------------
-$Script:AppVersion = "1.3.2"
+$Script:AppVersion = "1.3.3"
 
 # --- STARTUP LOG (mehrere Orte) ---
 $logPaths = @(
@@ -1634,7 +1634,7 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Disable Windows Search Indexing"
-        Desc     = "Deaktiviert den Windows Search Indexer (WSearch). Reduziert ständige Festplattenzugriffe im Hintergrund. Suche in Explorer funktioniert weiterhin, aber langsamer ohne Index."
+        Desc     = "Deaktiviert den Windows Search Indexer (WSearch). Reduziert ständige Festplattenzugriffe im Hintergrund. Nachteil: Die Dateisuche im Explorer nutzt den Index -- seit dem Windows-Update von November 2026 (KB5132057) auch unter 'Dieser PC'. Ohne Index ist sie deutlich langsamer. Wer oft im Explorer nach Dateien sucht, lässt den Index besser an."
         Category = "Windows"
         Group    = "Performance"
         Action   = {
@@ -3808,7 +3808,7 @@ $TweakDescEN = @{
     "Disable Prefetch & Superfetch"               = "Turns off Prefetch and the SysMain (Superfetch) service. According to Microsoft both keep Windows fast: Windows and frequently used apps and games are loaded into free memory ahead of time and start faster -- from SSDs too. A gain for gaming from turning them off is not proven; Windows and programs tend to start a little slower afterwards. The memory SysMain fills is only a cache Windows frees the moment a game needs it. Only worth it if SysMain demonstrably causes trouble on your PC. In no preset."
     "Optimize Visual Effects (Performance Mode)" = "Turns off the Windows animations and visual effects like 'Adjust for best performance' (System Properties > Performance Options): window, menu and taskbar animations, fades, shadows under windows and the mouse pointer, window contents while dragging, the translucent selection rectangle and icon label shadows. Font smoothing (ClearType) stays on so text stays sharp. Takes full effect after signing out and in again. Windows feels noticeably snappier, especially on weaker systems."
     "Disable Startup App Delay" = "Windows starts autostart programs a few seconds after you sign in. With this tweak they start right away -- Discord, Steam and co. are there sooner, the desktop is a little slower in the first seconds instead. Not officially documented, but confirmed by users up to Windows 11 26H2; a big Windows update can remove the value (the drift check reports it). Works on every edition."
-    "Disable Windows Search Indexing"             = "Disables the Windows Search Indexer (WSearch). Reduces constant background disk activity. Search still works but slower without index."
+    "Disable Windows Search Indexing"             = "Disables the Windows Search Indexer (WSearch). Reduces constant background disk activity. Downside: File Explorer search uses the index -- since the November 2026 Windows update (KB5132057) also from 'This PC'. Without the index it is much slower. If you often search for files in File Explorer, better leave indexing on."
     "Disable Mouse Acceleration"                  = "Disables mouse acceleration (Enhance Pointer Precision). Essential for FPS games: mouse movement maps 1:1 without dynamic amplification."
     "Disable Sticky Keys"                         = "Disables the Sticky Keys dialog (triggered by pressing Shift 5 times). Prevents unwanted interruptions mid-game."
     "Enable Dark Mode"                            = "Enables dark mode for Windows and apps system-wide. Easier on the eyes during long gaming sessions, especially at night."
