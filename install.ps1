@@ -7,11 +7,11 @@ $dest = "$env:TEMP\GameOptimizerPro.ps1"
 # integrity check against corruption/tampering in transit -- it does not
 # replace reading the source, but lets users verify what they're about
 # to run with Admin rights without having to read the whole script by hand.
-$ExpectedHash = "745DC9E368CB982BBD795C901832E415814AAD5C64E53333B9A602961B30FE66"
+$ExpectedHash = "6CD6A178A2F1950023B0031390B9732CA555C7C9FAFCFC7A1955E5721F6A75F2"
 
 # Keep this in sync with $Script:AppVersion in GameOptimizerPro.ps1. It also picks the
 # release tag the script is downloaded from (see below); integrity is $ExpectedHash.
-$ScriptVersion = "1.3.3"
+$ScriptVersion = "1.3.4"
 
 Write-Host ""
 Write-Host "  GameOptimizerPro v$ScriptVersion Installer" -ForegroundColor Red
@@ -68,7 +68,11 @@ Write-Host ""
 # exactly those bytes from a new folder only administrators can write to. So no other program
 # can swap the file in %TEMP% between the check above and the start with admin rights.
 # (The published file is UTF-8 with a BOM -- the hash proves these are its exact bytes.)
+# First line: run from PowerShell 7 the new process inherits PowerShell 7's module folders, where
+# Windows PowerShell finds the wrong modules (Set-ExecutionPolicy and Get-Acl failed, so the app did
+# not start where scripts are blocked -- the Windows default). Only Windows' own two folders count.
 $loader = @'
+$env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
 try {
     $bytes = [IO.File]::ReadAllBytes('__SRC__')
     $sha = [Security.Cryptography.SHA256]::Create()

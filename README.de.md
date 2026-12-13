@@ -3,7 +3,7 @@
 # ⚡ GameOptimizerPro
 
 **Windows- & Gaming-Optimierer in einem einzigen PowerShell-Skript.**<br>
-105 Tweaks — jede Einstellung lässt sich rückgängig machen, und du siehst, welche aktiv sind.
+103 Tweaks — jede Einstellung lässt sich rückgängig machen, und du siehst, welche aktiv sind.
 
 [![Release](https://img.shields.io/github/v/release/FloDePin/GameOptimizerPro?style=flat-square&color=e53935&label=release)](https://github.com/FloDePin/GameOptimizerPro/releases/latest)
 [![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=flat-square&logo=windows)](#-voraussetzungen)
@@ -40,8 +40,8 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 
 ## ✨ Was GameOptimizerPro ausmacht
 
-- ↩️ **Jede Einstellung lässt sich rückgängig machen** — alle 105 Tweaks haben ein eigenes Revert zum Windows-Standard — alles, was das Tool angewendet hat, auf einmal (*Revert all*; was du selbst eingestellt hast, bleibt) oder nur die angehakten (*Revert selected*). Nur zwei Arten gehen in eine Richtung: App-Entfernungen (sie kommen über den Microsoft Store oder die Systemwiederherstellung zurück) und die Bereinigungen (gelöschte Dateien bleiben gelöscht — die Frage vor dem *Apply* nennt sie einzeln).
-- 🟢 **Du siehst, was aktiv ist** — 95 Tweaks haben einen Live-Status, direkt aus Windows gelesen (Registry, Dienste, Energieplan), nicht aus einer Liste dessen, was du mal angeklickt hast.
+- ↩️ **Jede Einstellung lässt sich rückgängig machen** — alle 103 Tweaks haben ein eigenes Revert zum Windows-Standard oder zu deinem eigenen früheren Wert, wo du einen eingestellt hattest (Größe der Auslagerungsdatei, Energieplan und seine Zeiten, DNS-Server, Netzwerkadapter) — alles, was das Tool angewendet hat, auf einmal (*Revert all*; was du selbst eingestellt hast, bleibt) oder nur die angehakten (*Revert selected*). Nur zwei Arten gehen in eine Richtung: App-Entfernungen (sie kommen über den Microsoft Store oder die Systemwiederherstellung zurück) und die Bereinigungen (gelöschte Dateien bleiben gelöscht — die Frage vor dem *Apply* nennt sie einzeln).
+- 🟢 **Du siehst, was aktiv ist** — 93 Tweaks haben einen Live-Status, direkt aus Windows gelesen (Registry, Dienste, Energieplan), nicht aus einer Liste dessen, was du mal angeklickt hast.
 - 🔄 **Merkt, wenn Windows Tweaks zurücksetzt** — Updates stellen gern Dinge zurück. Beim Start vergleicht das Tool mit deinem letzten Apply und bietet an, Zurückgesetztes neu anzuwenden.
 - 🛟 **Sicherheitsnetz vor jeder Änderung** — ein `.reg`-Backup aller betroffenen Schlüssel vor jedem Apply und Revert, dazu ein Systemwiederherstellungspunkt, sobald Apps entfernt werden.
 - 🧾 **Ehrliche Beschreibungen** — jeder Tweak sagt, was er tut, was er kostet und wo Windows ihn ignoriert (z. B. Richtlinien, die nur auf Enterprise / Education wirken).
@@ -66,7 +66,7 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 
 | Kategorie | Tweaks | Beispiele |
 |---|:---:|---|
-| 🪟 Windows | 53 | Debloat (Copilot, Recall, OneDrive, still nachinstallierte Vorschlags-Apps, Tipps & Werbung), Telemetrie & Datenschutz, die Windows-KI-Schalter, Windows-Update-Steuerung, Hintergrund-Apps, Ultimate Performance, Timer (Dynamic Tick), Komfort |
+| 🪟 Windows | 51 | Debloat (Copilot, Recall, OneDrive, still nachinstallierte Vorschlags-Apps, Tipps & Werbung), Telemetrie & Datenschutz, die Windows-KI-Schalter, Windows-Update-Steuerung, Hintergrund-Apps, Ultimate Performance, Timer (Dynamic Tick), Komfort |
 | 🎮 Gaming | 7 | Spielmodus, MMCSS, CPU-Priorität, Vollbildoptimierungen, der Windows-Schalter für GPU-Planung (HAGS), Shader-Cache |
 | 🌐 Netzwerk | 11 | Nagle, LSO, Network Throttling, DNS (Cloudflare / Google, IPv4 + IPv6), TCP-Auto-Tuning, Energy-Efficient Ethernet, Interrupt Moderation, Energiesparen der Adapter |
 | 💾 RAM & Speicher | 14 | Auslagerungsdatei, Speicherkomprimierung, TRIM, Schreibcache, Ruhezustand + **Deep Clean** (6 Bereinigungen, jede zeigt die freigegebenen MB) |
@@ -75,15 +75,15 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 | ⚡ Energie | 9 | USB- / USB-3- / PCIe-Energiesparen, Festplatten- und System-Standby, Weck-Timer, Bildschirm-Timeout, CPU-Min / -Max |
 
 <details>
-<summary><b>Alle 105 Tweaks anzeigen</b> (Namen wie in der Oberfläche)</summary>
+<summary><b>Alle 103 Tweaks anzeigen</b> (Namen wie in der Oberfläche)</summary>
 
-**🪟 Windows (53)**
+**🪟 Windows (51)**
 
 - *Bloatware:* Remove Xbox Apps · Remove Copilot · Remove OneDrive · Remove Windows Recall · Remove Other Bloatware · Stop Auto-Installed Suggested Apps · Disable Tips, Ads & Suggestions · Stop OneDrive Folder Backup · Disable Get Started & Copilot Sign-in Screens
 - *Privacy:* Disable Telemetry & Data Collection · Disable Activity History · Disable Advertising ID · Disable Text & Image Generation (AI) · Disable Click to Do & Settings Agent (AI) · Disable AI in Paint & Notepad · Disable Location Tracking · Block Telemetry Hosts (hosts file) · Disable Scheduled Telemetry Tasks · Disable Input & Speech Data Collection · Disable Remote Assistance
 - *Performance:* Ultimate Performance Plan · Disable Dynamic Tick (bcdedit) · Allow Global Timer Resolution (Windows 11) · Disable Prefetch & Superfetch · Optimize Visual Effects (Performance Mode) · Disable Startup App Delay · Disable Windows Search Indexing · Disable Power Throttling · Disable Bing in Windows Search · Process Count Reduction (Svchost) · Block Background Apps (Policy) · Stop Background Apps (All Editions)
 - *Windows Update:* Exclude Drivers from Windows Update · Hold Feature Updates (Stay on Current Version) · Disable Automatic Windows Updates
-- *CTT Essentials:* Prevent Device Companion Apps · Disable Consumer Features · Disable Windows Platform Binary Table (WPBT) · Disable Store Recommended Search Results · Disable File Explorer Automatic Folder Discovery · Run Disk Cleanup
+- *CTT Essentials:* Disable Consumer Features · Disable Windows Platform Binary Table (WPBT) · Disable File Explorer Automatic Folder Discovery · Run Disk Cleanup
 - *Quality of Life:* Show File Extensions · Show Hidden Files · Disable Reserved Storage · Disable Storage Sense · Num Lock on Startup · Disable Lock Screen · Enable Long Paths
 - *Mouse & UI:* Disable Mouse Acceleration · Disable Sticky Keys · Enable Dark Mode · Disable Transparency Effects · Alt+Tab Without Browser Tabs
 
@@ -133,9 +133,9 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 
 | Preset | Tweaks | Für wen |
 |---|:---:|---|
-| 🟢 **Minimal** | 17 | Sichere Grundlagen: Datenschutz, Gaming-Priorität, Netzwerk-Latenz. Keine App-Entfernung — ideal für den ersten Lauf. |
-| 🟠 **Balanced** | 66 | Minimal + Ultimate Performance, Timer- und Audio-Tweaks, GPU-Planung (HAGS), leichtes Debloat (Copilot, Recall, Tipps & Werbung) und die Windows-KI- und Datenschutz-Schalter. Die empfohlene Allround-Einstellung. |
-| 🔴 **Aggressive** | 82 | Balanced und dazu das Entfernen von Xbox-Apps und OneDrive, keine Store-Apps im Hintergrund, keine Treiber über Windows Update, kein Ruhezustand, keine Speicherkomprimierung, die Telemetrie-Sperre in der hosts-Datei. Für erfahrene Nutzer. Ein Tweak, den Microsoft als Einstellung zur Fehlersuche beschreibt (Dynamic Tick), *Disable Write-Cache Buffer Flushing* (Datenverlust möglich) und zwei, die laut Microsoft eher bremsen oder nichts bringen (Prefetch / SysMain aus, Vollbildoptimierungen aus), sind in keinem Preset. |
+| 🟢 **Minimal** | 16 | Sichere Grundlagen: Datenschutz, Gaming-Priorität, Netzwerk-Latenz. Keine App-Entfernung — ideal für den ersten Lauf. |
+| 🟠 **Balanced** | 64 | Minimal + Ultimate Performance, Timer- und Audio-Tweaks, GPU-Planung (HAGS), leichtes Debloat (Copilot, Recall, Tipps & Werbung) und die Windows-KI- und Datenschutz-Schalter. Die empfohlene Allround-Einstellung. |
+| 🔴 **Aggressive** | 80 | Balanced und dazu das Entfernen von Xbox-Apps und OneDrive, keine Store-Apps im Hintergrund, keine Treiber über Windows Update, kein Ruhezustand, keine Speicherkomprimierung, die Telemetrie-Sperre in der hosts-Datei. Für erfahrene Nutzer. Ein Tweak, den Microsoft als Einstellung zur Fehlersuche beschreibt (Dynamic Tick), *Disable Write-Cache Buffer Flushing* (Datenverlust möglich) und zwei, die laut Microsoft eher bremsen oder nichts bringen (Prefetch / SysMain aus, Vollbildoptimierungen aus), sind in keinem Preset. |
 
 Ein Preset setzt nur die Haken — du prüfst die Liste und klickst selbst auf **Apply selected**. Schon aktive Tweaks bleiben, wie sie sind. Bewusst in keinem Preset: automatische Windows-Updates oder TCP-Auto-Tuning abschalten, die geplante Laufwerksoptimierung, Funktionsupdates anhalten, die DNS-Anbieter und ein paar Geschmacksfragen.
 
@@ -150,7 +150,7 @@ Ein Preset setzt nur die Haken — du prüfst die Liste und klickst selbst auf *
 
 ## 🛡️ Sicherheit
 
-- **Registry-Backup** vor jedem Apply und Revert — die `.reg`-Dateien liegen in `%LOCALAPPDATA%\GameOptimizerPro\RegistryBackups` (die neuesten 20 dieses Tools, je rund 3 MB). Ein Doppelklick schreibt die gesicherten Werte zurück; `_remove-new-keys.reg` löscht Schlüssel, die es vorher noch nicht gab. **Ein Wiederherstellungspunkt** kommt dazu, sobald ein Apply Apps entfernt
+- **Registry-Backup** vor jedem Apply und Revert — die `.reg`-Dateien liegen in `%LOCALAPPDATA%\GameOptimizerPro\RegistryBackups` (die neuesten 20 dieses Tools, je rund 3 MB). Ein Doppelklick schreibt die gesicherten Werte zurück; `_remove-new-keys.reg` löscht Schlüssel, die es vorher noch nicht gab. Lässt sich das Backup nicht vollständig speichern, fragt das Tool, bevor es etwas ändert. **Ein Wiederherstellungspunkt** kommt dazu, sobald ein Apply Apps entfernt
 - **Entfernte Apps** (OneDrive, Xbox, …) sind das Einzige, was ein Revert nicht neu installieren kann — sie kommen über den Microsoft Store (OneDrive: sein Installer) oder die Systemwiederherstellung zurück. Ist der Computerschutz aus, fragt das Tool, bevor es etwas entfernt. Diese Tweaks sind mit *removes app* markiert
 - **SHA256-Kette** — `install.ps1` startet nur ein Skript, dessen Prüfsumme zu [CHECKSUMS.txt](CHECKSUMS.txt) passt, und zwar genau diese Bytes aus einem Ordner, in den nur Administratoren schreiben dürfen
 - **Kein Hintergrundprozess, keine Telemetrie** — die Prüfung auf zurückgesetzte Tweaks läuft nur, wenn du das Tool startest. Die einzige Netzwerkanfrage: beim Start ein Blick auf GitHub, ob es eine neuere Version gibt (gesendet wird nichts)
@@ -161,20 +161,19 @@ Ein Preset setzt nur die Haken — du prüfst die Liste und klickst selbst auf *
 - **Windows 11** oder **Windows 10 22H2** (reine Windows-11-Tweaks sind unter Windows 10 ausgegraut; Richtlinien, die Windows Home oder Pro ignoriert, sind dort ausgegraut und mit *Pro and up* / *Enterprise only* markiert)
 - **Windows PowerShell 5.1** — in Windows enthalten (aus PowerShell 7 gestartet, öffnet sich das Tool dort neu)
 - **Administratorrechte** — der Installer fragt danach
-- GPU-Tab: nur Grafikkarten von **AMD** (alle anderen Tweaks funktionieren mit jeder Karte)
 
 ## ❓ Häufige Fragen
 
 <details>
 <summary><b>Wie mache ich alles rückgängig?</b></summary>
 
-**Backups & Log → Revert all** setzt jeden Tweak, den GameOptimizerPro angewendet hat, auf den Windows-Standard zurück; was du selbst eingestellt hast, bleibt. Entfernte Apps kommen über den Microsoft Store oder den Wiederherstellungspunkt *GameOptimizerPro Backup* (angelegt vor App-Entfernungen) in der Windows-Systemwiederherstellung zurück.
+**Backups & Log → Revert all** setzt jeden Tweak, den GameOptimizerPro angewendet hat, auf den Windows-Standard zurück (oder auf deinen eigenen früheren Wert, wo einer gemerkt wurde); was du selbst eingestellt hast, bleibt. Entfernte Apps kommen über den Microsoft Store oder den Wiederherstellungspunkt *GameOptimizerPro Backup* (angelegt vor App-Entfernungen) in der Windows-Systemwiederherstellung zurück.
 </details>
 
 <details>
 <summary><b>Manche Tweaks haben einen grauen Punkt statt eines grünen oder leeren.</b></summary>
 
-Grau heißt: Es gibt nichts Bleibendes zu prüfen (einmalige Bereinigungen), der Tweak passt nicht zu diesem PC (AMD-Tweaks bei einer NVIDIA-Karte, ein Netzwerkadapter ohne diese Einstellung) oder Windows kann den Status gerade nicht melden — zum Beispiel während Updates installiert werden. Die Zähler führen einmalige Aktionen und „n/a“ getrennt auf. **Verify status** prüft erneut.
+Grau heißt: Es gibt nichts Bleibendes zu prüfen (einmalige Bereinigungen), der Tweak passt nicht zu diesem PC (zum Beispiel ein Netzwerkadapter ohne diese Einstellung) oder Windows kann den Status gerade nicht melden — zum Beispiel während Updates installiert werden. Die Zähler führen einmalige Aktionen und „n/a“ getrennt auf. **Verify status** prüft erneut.
 </details>
 
 <details>

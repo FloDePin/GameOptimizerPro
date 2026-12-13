@@ -6,6 +6,33 @@ All notable changes to GameOptimizerPro (the PowerShell edition), newest first. 
 
 ---
 
+## [1.3.4] — 2026-12-13
+
+Fixes from a fifth audit: *Revert* brings back your own values, and two tweaks that no longer do anything are gone. 103 tweaks, presets 16 / 64 / 80.
+
+- **Start from PowerShell 7** — the one-liner run in a PowerShell 7 opened as administrator didn't start the app on PCs where Windows blocks scripts, which is the default. Fixed. Windows PowerShell was never affected.
+- **Revert brings back your own values** — until now some tweaks went back to the Windows default even if you had set something yourself. The app now notes these before it changes them: a page file size set by hand, the power plan that was active and the times and CPU values in your power plans, and which network adapters had *Large Send Offload* on. Tweaks you applied with an older version have no such note and go back to the Windows default as before.
+- **Network adapters** — *Revert* also reaches an adapter that isn't connected right now, and leaves a power-saving value alone that came from the network driver.
+- **Your own Ultimate Performance plans stay** — the tweak used to change or delete other plans of that name. It now creates its own, and *Revert* removes that one again.
+- **No more question about "ms-gamingoverlay"** — after *Remove Xbox Apps*, Windows could ask for an app to open such a link when a game started. Those links now lead nowhere. If you removed the Xbox apps with an older version, the app offers to apply the tweak again at the next start: that adds the fix. Use *Revert selected* on it before you reinstall the Game Bar.
+- **The registry backup is checked** — if it can't be saved completely (a full drive, for example), the app says what is missing and asks before it changes anything. Until now it said "saved" either way.
+- **Honest count after *Apply*** — tweaks this PC has no setting for (a network adapter without that option, for example) are listed separately and no longer count as applied.
+- **Removed: *Disable Store Recommended Search Results*** — the Microsoft Store now uses a new database file, so locking the old one has no effect. **Removed: *Prevent Device Companion Apps*** — Microsoft shut down the service behind it in May 2025. Already applied? Both are harmless leftovers; *Revert all* cleans them up.
+
+<details>
+<summary><b>Development log — 1.3.4</b></summary>
+
+- **PowerShell 7** — a process started with `Start-Process` inherits PowerShell 7's `PSModulePath`. Windows PowerShell then finds PowerShell 7's `Microsoft.PowerShell.Security` first and can't load it, so `Set-ExecutionPolicy` and `Get-Acl` fail. The installer's loader and the app now set the two module folders of Windows PowerShell as their first step.
+- **Own values** — one text value per setting in `HKLM\SOFTWARE\GameOptimizerPro`, written before the change; the first one wins, and if it can't be written the tweak stops without changing anything. Power values are noted per plan; a plan that already holds the tweak's value is not noted, because it may come from 1.3.3 or older. `PnPCapabilities` is only removed or set back where it still holds the tweak's 24 (drivers from Killer and Atheros bring values of their own).
+- **Game Bar links** — `ms-gamebar`, `ms-gamebarservices` and `ms-gamingoverlay` point to `systray.exe`, a Windows program that ends at once; only for the current user, only if the Game Bar is really gone and nothing else handles them. *Revert* deletes only the entries this app made.
+- **Backup** — every export is checked, and so are the folder and the two extra files.
+- **Store** — with the new database (`store-<id>.db`) Windows deletes or ignores the old `store.db`. *Revert all* takes the lock off every `store*.db`, only if this app had applied the tweak.
+- **Tests** — 20 new scenarios on both test PCs (own page file, power plan, power values, adapters, links, refused notes, values of 1.3.3); new unit tests run the real *Apply* handler, a refused backup and the start out of PowerShell 7 with its original module files. The real system unchanged.
+
+</details>
+
+---
+
 ## [1.3.3] — 2026-12-10
 
 Checked after the December 2026 Windows update (KB5135566, build 26300.10248). No new tweaks, nothing removed: 105 tweaks, presets 17 / 66 / 82.

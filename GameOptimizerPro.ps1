@@ -9,17 +9,24 @@
 .AUTHOR
     FloDePin
 .VERSION
-    1.3.3
+    1.3.4
 #>
 
 $ErrorActionPreference = "Continue"
+
+# Started out of PowerShell 7 this Windows PowerShell inherits PowerShell 7's module folders and
+# then finds its modules there instead of its own: Get-Acl, Get-FileHash or Set-ExecutionPolicy fail.
+# Only the two folders Windows itself uses, before the first cmdlet runs (1.3.4).
+if ($PSVersionTable.PSEdition -ne 'Core') {
+    $env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
+}
 
 # -----------------------------------------
 # APP VERSION -- single source of truth. The window title, subtitle and
 # startup/close log lines all derive from this, so a version bump only needs
 # to change this ONE value (keep it in sync with the .VERSION block above).
 # -----------------------------------------
-$Script:AppVersion = "1.3.3"
+$Script:AppVersion = "1.3.4"
 
 # --- STARTUP LOG (mehrere Orte) ---
 $logPaths = @(
@@ -497,6 +504,16 @@ function Get-XboxPatterns {
       "Microsoft.XboxSpeechToTextOverlay", "Microsoft.Xbox.TCUI")
 }
 
+# Games and Windows still open ms-gamebar: / ms-gamingoverlay: links when the Game Bar is gone, and
+# Windows then asks for an app to open them ("You'll need a new app to open this ms-gamingoverlay
+# link"). "Remove Xbox Apps" gives those links a program that does nothing and ends at once
+# (systray.exe, part of Windows) -- current user only, marked as this app's own for the revert.
+function Get-GameBarLinks { @("ms-gamebar", "ms-gamebarservices", "ms-gamingoverlay") }
+function Test-GameBarLink([string]$Link) {
+    foreach ($h in "HKCU", "HKLM") { if (Get-RegVal "${h}:\Software\Classes\$Link\shell\open\command" "(default)") { return $true } }
+    $false
+}
+
 # The tasks "Disable Scheduled Telemetry Tasks" switches off -- Apply, Revert and the status
 # check share this list. Windows 11 24H2+ has no "Microsoft Compatibility Appraiser" /
 # "ProgramDataUpdater" any more; the appraiser runs as "... Appraiser Exp" there.
@@ -870,6 +887,9 @@ $Script:RegistryBackupKeys = @(
     "HKCU\SOFTWARE\NVIDIA Corporation\Global\NVTweak",
     "HKCU\SOFTWARE\Policies\Microsoft\Windows\Explorer",
     "HKCU\Software\Classes\CLSID\{86ca1aa0-34aa-4e8b-a509-50c905bae2a2}",
+    "HKCU\Software\Classes\ms-gamebar",
+    "HKCU\Software\Classes\ms-gamebarservices",
+    "HKCU\Software\Classes\ms-gamingoverlay",
     # Per-folder Explorer view settings (Bags/BagMRU) -- "Disable File Explorer
     # Automatic Folder Discovery" DELETES these trees, so they must be saved first.
     "HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell",
@@ -953,7 +973,10 @@ $Script:RegistryBackupValues = @(
 # them the old value has to be written back, and other tools set the same one (MSI Afterburner: ULPS).
 # Not here: MSISupported of the removed "Enable MSI Mode" -- the graphics driver's own setup writes
 # the same 1, so deleting it (what the revert did until 1.3) put the card back on line-based interrupts.
-$Script:RetiredTracked = @('AMD: Disable ULPS (Ultra Low Power State)')
+# 1.3.4: the same for "Prevent Device Companion Apps" (Microsoft retired device metadata in May 2025)
+# and "Disable Store Recommended Search Results" (the Store moved to a new database file, the locked
+# store.db is no longer used).
+$Script:RetiredTracked = @('AMD: Disable ULPS (Ultra Low Power State)', 'Prevent Device Companion Apps', 'Disable Store Recommended Search Results')
 function Remove-RetiredTweakValues([string[]]$Applied = @()) {
     $nv = "HKLM:\SYSTEM\CurrentControlSet\Services\nvlddmkm\Global\NVTweak"
     $tcp = "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters"
@@ -1004,6 +1027,17 @@ function Remove-RetiredTweakValues([string[]]$Applied = @()) {
             }
         }
     }
+    if ($Applied -contains 'Prevent Device Companion Apps') {
+        $dm = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Device Metadata"
+        if ((Get-RegVal $dm 'PreventDeviceMetadataFromNetwork') -eq 1) { Remove-ItemProperty -Path $dm -Name 'PreventDeviceMetadataFromNetwork' -ErrorAction SilentlyContinue; $n++ }
+    }
+    if ($Applied -contains 'Disable Store Recommended Search Results') {
+        # only the Deny entry for Everyone goes -- /grant would leave an extra Allow behind
+        foreach ($f in @(Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.WindowsStore_8wekyb3d8bbwe\LocalState\store*.db" -ErrorAction SilentlyContinue)) {
+            icacls "$($f.FullName)" /remove:d "*S-1-1-0" 2>$null | Out-Null
+            $n++
+        }
+    }
     # The revert of the old "Optimize TCP Settings" switched ECN and TCP timestamps ON --
     # Windows has both off. Only those two, and only when they are on.
     try {
@@ -1015,13 +1049,24 @@ function Remove-RetiredTweakValues([string[]]$Applied = @()) {
     $n
 }
 
+# Returns the folder. $Script:BackupProblems lists what could not be saved (empty = complete) --
+# Confirm-RegistryBackup asks before anything is changed without it.
 function Backup-Registry {
     param([string]$Label = "Backup")
+    $Script:BackupProblems = @()
     $stamp     = Get-Date -Format 'yyyyMMdd_HHmmss'
     # "v1-" marks this app's backups (folders of 1.2.5 and older have no mark; GameOptimizerPro v2
     # keeps its own in a folder of its own since v2.1 -- see the pruning below)
     $backupDir = Join-Path $Script:RegistryBackupRoot "${stamp}_v1-$Label"
-    New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
+    try {
+        New-Item -ItemType Directory -Path $backupDir -Force -ErrorAction Stop | Out-Null
+        # New-Item reports no error when a file sits where the folder should go
+        if (-not (Test-Path -LiteralPath $backupDir -PathType Container)) { throw "$backupDir is not there" }
+    } catch {
+        $Script:BackupProblems = @("the backup folder: $($_.Exception.Message)")
+        Write-Log "Registry backup ($Label) FAILED: $backupDir could not be created -- $_"
+        return $backupDir
+    }
 
     # Per-device keys can't be listed statically (their path contains the PNP
     # instance ID): NVMe queue depth (retired) and write-cache flushing write under
@@ -1051,8 +1096,8 @@ function Backup-Registry {
         for ($i = 2; Test-Path -LiteralPath $dest; $i++) { $dest = Join-Path $backupDir "${base}_$i.reg" }
         try {
             $null = & reg.exe export "$key" "$dest" /y 2>&1
-            if ($LASTEXITCODE -eq 0) { $saved++ } else { $skipped++ }
-        } catch { $skipped++ }
+            if ($LASTEXITCODE -eq 0 -and (Test-Path -LiteralPath $dest)) { $saved++ } else { $skipped++; $Script:BackupProblems += $key }
+        } catch { $skipped++; $Script:BackupProblems += $key }
     }
     # The exports put the saved values back when double-clicked, but can't delete a key a tweak
     # created afterwards -- this file can (keys that didn't exist at backup time).
@@ -1062,7 +1107,7 @@ function Backup-Registry {
             '; Double-click to delete them again (only needed if a tweak created them).',
             '; Values a tweak added to a key that already existed go away with that tweak''s revert.', '')
         $lines += @($missing | ForEach-Object { "[-$_]" })
-        try { $lines | Set-Content -LiteralPath (Join-Path $backupDir '_remove-new-keys.reg') -Encoding Unicode -ErrorAction Stop } catch { }
+        try { $lines | Set-Content -LiteralPath (Join-Path $backupDir '_remove-new-keys.reg') -Encoding Unicode -ErrorAction Stop } catch { $Script:BackupProblems += "_remove-new-keys.reg (keys that don't exist yet)" }
     }
     # Single values (see $Script:RegistryBackupValues): "name"=dword:... or "name"=- when absent
     $vl = @('Windows Registry Editor Version 5.00', '', '; GameOptimizerPro -- single values (a double-click puts them back, "=-" removes one a tweak added).', '')
@@ -1083,7 +1128,8 @@ function Backup-Registry {
         } catch { }
         if ($line) { $vl += "[$full]"; $vl += $line; $vl += '' }
     }
-    try { $vl | Set-Content -LiteralPath (Join-Path $backupDir '_values.reg') -Encoding Unicode -ErrorAction Stop } catch { }
+    try { $vl | Set-Content -LiteralPath (Join-Path $backupDir '_values.reg') -Encoding Unicode -ErrorAction Stop } catch { $Script:BackupProblems += "_values.reg (single values)" }
+    foreach ($bp in $Script:BackupProblems) { Write-Log "Registry backup: NOT saved -- $bp" }
     Write-Log "Registry backup ($Label): $saved keys saved, $($missing.Count) not present yet (listed in _remove-new-keys.reg), $($skipped - $missing.Count) failed -> $backupDir"
     # Keep the newest 20 of this app's backups. 1.2.8: the unmarked folders of 1.2.5 and older count
     # too (same labels) -- GameOptimizerPro v2 has written to a folder of its own since v2.1
@@ -1095,6 +1141,54 @@ function Backup-Registry {
     } catch { }
     return $backupDir
 }
+# The backup before a change. $true = go on: it is complete, or the user wants to go on without it.
+# Until 1.3.3 nobody looked at the result -- a full drive still said "Registry backup saved".
+function Confirm-RegistryBackup([string]$Label) {
+    $Script:LastBackupDir = Backup-Registry -Label $Label
+    if (-not $Script:BackupProblems.Count) { return $true }
+    $more = $Script:BackupProblems.Count - 6
+    $r = [System.Windows.MessageBox]::Show(
+        "The registry backup is not complete. Not saved:`n  - " + (@($Script:BackupProblems | Select-Object -First 6) -join "`n  - ") + $(if ($more -gt 0) { "`n  ... and $more more" } else { "" }) +
+        "`n`nA full drive or an antivirus program can be the reason (details in the log).`n`nYes = go on anyway; every tweak still has its own revert`nNo = stop, nothing is changed",
+        "GameOptimizerPro -- Registry backup failed",
+        [System.Windows.MessageBoxButton]::YesNo,
+        [System.Windows.MessageBoxImage]::Warning,
+        [System.Windows.MessageBoxResult]::No)
+    $go = $r -eq [System.Windows.MessageBoxResult]::Yes
+    Write-Log "Registry backup not complete -- $(if ($go) { 'the user goes on anyway' } else { 'stopped, nothing was changed' })"
+    $go
+}
+
+# -----------------------------------------
+# OWN VALUES (1.3.4)
+# What a setting held before a tweak changed it -- for the settings where "back to the Windows
+# default" would lose something the user or a driver had set: page file, power plan, power values,
+# network adapters. One REG_SZ per record in the app's own key (only administrators can write
+# there): "key=value;key=value". The first value wins: applying again never overwrites it.
+# Reading keeps only entries whose value has the expected form; an empty record is deleted.
+# -----------------------------------------
+function Read-OwnValues([string]$Name, [string]$Pattern) {
+    $m = @{}
+    foreach ($e in "$(Get-RegVal "HKLM:\SOFTWARE\GameOptimizerPro" $Name)".Split(';')) {
+        $k, $v = $e -split '=', 2
+        if ($k -and "$v" -match "^(?:$Pattern)$") { $m[$k] = "$v" }
+    }
+    $m
+}
+# Throws when the record can't be written -- the tweak then stops before it changes anything
+function Save-OwnValues([string]$Name, $Map) {
+    $text = @($Map.Keys | Sort-Object | ForEach-Object { "$_=$($Map[$_])" }) -join ';'
+    if ($text) {
+        reg add "HKLM\SOFTWARE\GameOptimizerPro" /v $Name /t REG_SZ /d $text /f | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "the earlier value could not be saved ($Name), so nothing was changed" }
+    } elseif ($null -ne (Get-RegVal "HKLM:\SOFTWARE\GameOptimizerPro" $Name)) {
+        reg delete "HKLM\SOFTWARE\GameOptimizerPro" /v $Name /f 2>$null | Out-Null
+    }
+}
+
+# The page file setting before "Optimize PageFile": one entry per drive as Windows keeps it, "C:\pagefile.sys
+# 16384 16384" (no or zero sizes = Windows manages the size on that drive), or "none" = switched off
+function Read-PagefileBefore { Read-OwnValues "PagefileBefore" '-|[A-Za-z]:\\pagefile\.sys(?: \d+ \d+)?' }
 
 # -----------------------------------------
 # POWER PLAN HELPER
@@ -1120,10 +1214,27 @@ function Test-HasBattery {
         -not ($s -band [System.Windows.Forms.BatteryChargeStatus]::NoSystemBattery) -and "$s" -ne 'Unknown'
     } catch { $false }
 }
+# "Plugged in" and "on battery" value of a setting in one plan; nothing when Windows doesn't show it
+# (the last two hex values of the output, see Get-PowerValueAC)
+function Get-PowerValues([string]$Plan, [string]$Sub, [string]$Setting) {
+    $hex = @(powercfg /QH $Plan $Sub $Setting 2>$null | ForEach-Object { if ($_ -match '0x([0-9a-fA-F]{8})') { $matches[1] } })
+    if ($hex.Count -ge 2) { [Convert]::ToInt64($hex[-2], 16); [Convert]::ToInt64($hex[-1], 16) }
+}
+# $Sub and $Setting as GUIDs. What each plan held before is kept as "Power_<setting>" for the revert
+# (Reset-PowerSetting). A plan that already holds the tweak's value is not recorded: it may be this
+# app's own value, written by 1.3.3 or older.
 function Set-PowerAllSchemes {
     param([string]$Sub, [string]$Setting, [int]$AC, [int]$DC = $AC)
     $acOnly = Test-HasBattery
-    foreach ($g in (Get-PowerSchemeGuids)) {
+    $plans = @(Get-PowerSchemeGuids)
+    $own = Read-OwnValues "Power_$Setting" '\d+,\d+'; $known = $own.Count
+    foreach ($g in $plans) {
+        if ($own.ContainsKey($g) -or $g -eq 'SCHEME_CURRENT') { continue }
+        $v = @(Get-PowerValues $g $Sub $Setting)
+        if ($v.Count -eq 2 -and $v[0] -ne $AC) { $own[$g] = "$($v[0]),$($v[1])" }
+    }
+    if ($own.Count -ne $known) { Save-OwnValues "Power_$Setting" $own }
+    foreach ($g in $plans) {
         powercfg /SETACVALUEINDEX $g $Sub $Setting $AC 2>$null | Out-Null
         if (-not $acOnly) { powercfg /SETDCVALUEINDEX $g $Sub $Setting $DC 2>$null | Out-Null }
     }
@@ -1138,7 +1249,8 @@ function Test-UltimatePlan([string]$Guid) {
     "$(Get-RegVal "HKLM:\SYSTEM\CurrentControlSet\Control\Power\User\PowerSchemes\$Guid" 'FriendlyName')" -match 'powrprof\.dll,-19,|Ultimate Performance|Ultimative Leistung'
 }
 
-# REVERT of a power tweak: back to the Windows default of EACH plan, read from the setting's
+# REVERT of a power tweak: back to what each plan held before the tweak (1.3.4, see
+# Set-PowerAllSchemes); without a record to the Windows default of EACH plan, read from the setting's
 # own definition (PowerSettings\<group>\<setting>\DefaultPowerSchemeValues\<plan>). Until 1.2.5
 # the reverts wrote one fixed value to every plan -- PCIe "2" (maximum power savings), 30 min
 # disk sleep, a 5 % CPU minimum on High performance. A plan Windows has no defaults for gets
@@ -1164,6 +1276,7 @@ function Reset-PowerSetting([string]$Sub, [string]$Setting) {
         'bc5038f7-23e0-4960-96da-33abaf5935ec' { @(100, 100) }    # maximum processor state
         default { throw "no Windows default known for power setting $Setting" }
     }
+    $own = Read-OwnValues "Power_$Setting" '\d+,\d+'
     $battery = Test-HasBattery
     $oldDc = switch ($Setting) {
         '3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e' { 300 }
@@ -1173,19 +1286,22 @@ function Reset-PowerSetting([string]$Sub, [string]$Setting) {
     $n = 0
     foreach ($g in (Get-PowerSchemeGuids)) {
         if ($ult -and $g -eq $ult -and $ultOwned -contains $Setting) { continue }
-        $src = if (Test-Path "$def\$g") { $g } elseif (Test-UltimatePlan $g) { $high } else { $bal }
-        $ac = Get-RegVal "$def\$src" 'ACSettingIndex'; $dc = Get-RegVal "$def\$src" 'DCSettingIndex'
-        if ($null -eq $ac) { $ac = $fb[0] }; if ($null -eq $dc) { $dc = $fb[1] }
+        if ($own.ContainsKey($g)) { $ac, $dc = $own[$g] -split ',' }
+        else {
+            $src = if (Test-Path "$def\$g") { $g } elseif (Test-UltimatePlan $g) { $high } else { $bal }
+            $ac = Get-RegVal "$def\$src" 'ACSettingIndex'; $dc = Get-RegVal "$def\$src" 'DCSettingIndex'
+            if ($null -eq $ac) { $ac = $fb[0] }; if ($null -eq $dc) { $dc = $fb[1] }
+        }
         powercfg /SETACVALUEINDEX $g $Sub $Setting $ac 2>$null | Out-Null
         if ($battery) {
-            # the last hex value of the output is the battery one (see Get-PowerValueAC)
-            $hex = @(powercfg /QH $g $Sub $Setting 2>$null | ForEach-Object { if ($_ -match '0x([0-9a-fA-F]{8})') { $matches[1] } })
-            if ($hex.Count -lt 2 -or [Convert]::ToInt64($hex[-1], 16) -ne $oldDc) { $n++; continue }
+            $now = @(Get-PowerValues $g $Sub $Setting)
+            if ($now.Count -lt 2 -or $now[1] -ne $oldDc) { $n++; continue }
         }
         powercfg /SETDCVALUEINDEX $g $Sub $Setting $dc 2>$null | Out-Null
         $n++
     }
     powercfg /SETACTIVE SCHEME_CURRENT 2>$null | Out-Null
+    Save-OwnValues "Power_$Setting" @{}
     $n
 }
 
@@ -1223,13 +1339,29 @@ $AllTweaks = @(
     # == WINDOWS / BLOATWARE ==============================================
     [PSCustomObject]@{
         Name     = "Remove Xbox Apps"
-        Desc     = "Entfernt die Xbox Game Bar, den Xbox Identity Provider, Xbox TCUI und das Sprach-Overlay (unter Windows 10 auch die alte Xbox-App). Diese Apps laufen im Hintergrund - auch wenn du keine Xbox hast. ACHTUNG: Danach fehlen die Xbox-Anmeldung für Spiele aus Game Pass und dem Microsoft Store (Xbox Identity Provider), der Xbox-Modus und Aufnahmen mit der Game Bar - bis du die Apps aus dem Microsoft Store neu installierst. Die Xbox-App selbst (Game Pass) bleibt. Steam-, Epic- und andere Spiele laufen normal weiter."
+        Desc     = "Entfernt die Xbox Game Bar, den Xbox Identity Provider, Xbox TCUI und das Sprach-Overlay (unter Windows 10 auch die alte Xbox-App). Diese Apps laufen im Hintergrund - auch wenn du keine Xbox hast. ACHTUNG: Danach fehlen die Xbox-Anmeldung für Spiele aus Game Pass und dem Microsoft Store (Xbox Identity Provider), der Xbox-Modus und Aufnahmen mit der Game Bar - bis du die Apps aus dem Microsoft Store neu installierst. Die Xbox-App selbst (Game Pass) bleibt. Steam-, Epic- und andere Spiele laufen normal weiter. Damit Windows danach nicht nach einer App für 'ms-gamingoverlay' fragt, laufen diese Links ins Leere - vor dem Neuinstallieren der Game Bar den Tweak mit 'Revert selected' zurücksetzen."
         Category = "Windows"
         Group    = "Bloatware"
         Action   = {
             # -AllUsers on both sides: installed for another account, the app stayed and the
             # status check (which looks at every account) never turned green
-            Invoke-WithUi "Removing the Xbox apps" { param($pats) foreach ($app in $pats) { Get-AppxPackage -AllUsers $app | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue } } ([string[]](Get-XboxPatterns)) | Out-Null
+            $left = @(Invoke-WithUi "Removing the Xbox apps" {
+                param($pats)
+                foreach ($app in $pats) { Get-AppxPackage -AllUsers $app | Remove-AppxPackage -AllUsers -ErrorAction SilentlyContinue }
+                @(Get-AppxPackage -AllUsers "Microsoft.XboxGamingOverlay").Count
+            } ([string[]](Get-XboxPatterns)))[-1]
+            # only once the Game Bar is really gone: it handles these links itself
+            if ("$left" -eq "0") {
+                foreach ($l in (Get-GameBarLinks)) {
+                    if (Test-GameBarLink $l) { continue }   # somebody else's handler stays
+                    $k = "HKCU\Software\Classes\$l"
+                    reg add $k /ve /t REG_SZ /d "URL:$l" /f | Out-Null
+                    reg add $k /v "URL Protocol" /f | Out-Null
+                    reg add $k /v NoOpenWith /f | Out-Null
+                    reg add $k /v GameOptimizerPro /t REG_DWORD /d 1 /f | Out-Null
+                    reg add "$k\shell\open\command" /ve /t REG_SZ /d "$env:SystemRoot\System32\systray.exe" /f | Out-Null
+                }
+            }
             Write-Log "Xbox apps removed (Game Bar, Identity Provider, TCUI, speech overlay)"
         }
     },
@@ -1514,31 +1646,30 @@ $AllTweaks = @(
     # == WINDOWS / PERFORMANCE ============================================
     [PSCustomObject]@{
         Name     = "Ultimate Performance Plan"
-        Desc     = "Aktiviert den 'Ultimative Leistung' Energiesparplan und stellt ihn auf 'immer an': die CPU drosselt nicht mehr runter UND der PC geht nicht mehr in den Ruhemodus - Monitor, Festplatten und System bleiben an (kein Timeout). Maximale Performance zu jeder Zeit. Erhöht den Stromverbrauch. Auf Laptops gilt 'immer an' nur im Netzbetrieb."
+        Desc     = "Aktiviert den 'Ultimative Leistung' Energiesparplan und stellt ihn auf 'immer an': die CPU drosselt nicht mehr runter UND der PC geht nicht mehr in den Ruhemodus - Monitor, Festplatten und System bleiben an (kein Timeout). Maximale Performance zu jeder Zeit. Erhöht den Stromverbrauch. Auf Laptops gilt 'immer an' nur im Netzbetrieb. Revert stellt den Energieplan wieder ein, der vorher aktiv war."
         Category = "Windows"
         Group    = "Performance"
         Action   = {
-            # Reuse an existing Ultimate Performance plan instead of duplicating a
-            # fresh one on every run -- otherwise each apply piles up another
-            # identical "Ultimative Leistung" scheme. Order: our stored GUID, then
-            # any Ultimate plan already present; only create one if none exists.
-            # GUIDs matched by pattern -> locale-independent.
+            # A plan of its own, created once and used again on every later run (GUID noted below).
+            # An Ultimate plan that was already there belongs to the user or another tool: until
+            # 1.3.3 it got this app's timeouts or was deleted as a "duplicate" -- now it stays as it
+            # is. GUIDs matched by pattern -> locale-independent.
             $rx       = "([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})"
             $existing = powercfg -list 2>$null
             $stored   = Get-RegVal "HKLM:\SOFTWARE\GameOptimizerPro" "UltimatePerfGuid"
             $guid     = $null
-            if ($stored -and (($existing -join " ") -match [regex]::Escape($stored))) {
-                $guid = $stored
-            } else {
-                $line = $existing | Select-String "Ultimate Performance|Ultimative Leistung" | Select-Object -First 1
-                if ($line -and $line.ToString() -match $rx) { $guid = $matches[1] }
-            }
+            if ($stored -and (($existing -join " ") -match [regex]::Escape($stored))) { $guid = $stored }
             if (-not $guid) {
-                # None present yet -- create exactly one.
                 $out = powercfg -duplicatescheme e9a42b02-d5df-448d-aa00-03f14749eb61 2>$null
-                if (($out -join " ") -match $rx) { $guid = $matches[1] }
+                if (($out -join " ") -match $rx) {
+                    $guid = $matches[1]
+                    Save-OwnValues "UltimateCreated" @{ plan = $guid }   # the revert may delete this one
+                }
             }
             if ($guid) {
+                # The plan that is active now comes back with the revert (the first one noted wins)
+                $before = if ("$(powercfg /getactivescheme 2>$null)" -match $rx) { $matches[1] } else { $null }
+                if ($before -and $before -ne $guid -and -not (Read-OwnValues "PlanBefore" $rx).Count) { Save-OwnValues "PlanBefore" @{ plan = $before } }
                 # "Ultimate Performance" = a true always-on desktop plan: never sleep,
                 # never turn off the display or disks, no hibernate timeout -- set on
                 # THIS plan only (AC + DC). This is what users expect from "max power".
@@ -1552,12 +1683,6 @@ $AllTweaks = @(
                 powercfg -setactive $guid 2>$null
                 # Remember the activated GUID so the status check works locale-independently
                 reg add "HKLM\SOFTWARE\GameOptimizerPro" /v UltimatePerfGuid /t REG_SZ /d $guid /f | Out-Null
-                # Clean up EXTRA Ultimate-Performance duplicates from earlier runs (keep
-                # the active one). Only touches Ultimate copies -- never Balanced/High
-                # Performance/Power Saver, and never the active scheme.
-                foreach ($l in ($existing | Select-String "Ultimate Performance|Ultimative Leistung")) {
-                    if (($l.ToString() -match $rx) -and ($matches[1] -ne $guid)) { powercfg -delete $matches[1] 2>$null | Out-Null }
-                }
                 Write-Log "Ultimate Performance Plan activated + never sleep/display-off (GUID: $guid)"
             } else {
                 Write-Log "Ultimate Performance Plan: could not create or locate the plan"
@@ -1752,16 +1877,6 @@ $AllTweaks = @(
 
     # == WINDOWS / CTT ESSENTIALS (parity with Chris Titus Tech WinUtil) ===
     [PSCustomObject]@{
-        Name     = "Prevent Device Companion Apps"
-        Desc     = "Verhindert, dass Windows Geräte-Metadaten aus dem Netzwerk lädt und automatisch Companion-Apps für angeschlossene Geräte installiert oder vorschlägt. Spart Hintergrund-Traffic und ungewollte App-Installationen."
-        Category = "Windows"
-        Group    = "CTT Essentials"
-        Action   = {
-            reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata" /v PreventDeviceMetadataFromNetwork /t REG_DWORD /d 1 /f | Out-Null
-            Write-Log "Prevent Device Companion Apps enabled"
-        }
-    },
-    [PSCustomObject]@{
         Name     = "Disable Consumer Features"
         Desc     = "Nur Windows Enterprise / Education: Setzt die offizielle Richtlinie 'Turn off Microsoft consumer experiences' (1:1 aus WinUtil). Home und Pro werten sie laut Microsoft nicht aus -- dort ist der Tweak ausgegraut; dort stoppt 'Stop Auto-Installed Suggested Apps' (Tab Windows, Bloatware) das automatische Nachinstallieren von Vorschlags-Apps."
         Category = "Windows"
@@ -1780,21 +1895,6 @@ $AllTweaks = @(
         Action   = {
             reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager" /v DisableWpbtExecution /t REG_DWORD /d 1 /f | Out-Null
             Write-Log "WPBT execution disabled"
-        }
-    },
-    [PSCustomObject]@{
-        Name     = "Disable Store Recommended Search Results"
-        Desc     = "Sperrt die store.db der Microsoft Store App per Dateiberechtigung. Der Store zeigt dann keine empfohlenen/gesponserten Suchergebnisse mehr an. Vollständig reversibel."
-        Category = "Windows"
-        Group    = "CTT Essentials"
-        Action   = {
-            $storeDb = "$env:LocalAppData\Packages\Microsoft.WindowsStore_8wekyb3d8bbwe\LocalState\store.db"
-            if (Test-Path $storeDb) {
-                icacls "$storeDb" /deny "*S-1-1-0:F" 2>$null | Out-Null
-                Write-Log "Store recommended search results disabled (store.db locked)"
-            } else {
-                Write-Log "Store search tweak skipped: store.db not found"
-            }
         }
     },
     [PSCustomObject]@{
@@ -2093,7 +2193,20 @@ $AllTweaks = @(
         Category = "Network"
         Group    = "Latency"
         Action   = {
-            $adapters = Get-NetAdapter | Where-Object { $_.Status -eq "Up" }
+            $adapters = @(Get-NetAdapter | Where-Object { $_.Status -eq "Up" })
+            # Which adapters had it on (IPv4,IPv6) -- only those get it back. Applied by 1.3.3 or older
+            # there is no record: then every adapter counts as "was on", like that version's revert did.
+            $own = Read-OwnValues "LsoBefore" '[01],[01]'; $known = $own.Count
+            $b = Read-Baseline
+            $older = -not $known -and (@($b.Names) + @($b.Legacy)) -contains "Disable Large Send Offload (LSO)"
+            foreach ($adapter in $adapters) {
+                $id = "$($adapter.InterfaceGuid)"
+                $l = Get-NetAdapterLso -Name $adapter.Name -ErrorAction SilentlyContinue | Select-Object -First 1
+                if (-not $l -or -not $id -or $own.ContainsKey($id)) { continue }
+                $v4 = $older -or $l.IPv4Enabled -or $l.V1IPv4Enabled; $v6 = $older -or $l.IPv6Enabled
+                if ($v4 -or $v6) { $own[$id] = "$([int][bool]$v4),$([int][bool]$v6)" }
+            }
+            if ($own.Count -ne $known) { Save-OwnValues "LsoBefore" $own }
             foreach ($adapter in $adapters) {
                 Disable-NetAdapterLso -Name $adapter.Name -ErrorAction SilentlyContinue
             }
@@ -2170,10 +2283,18 @@ $AllTweaks = @(
             # at; virtual miniports (VPN, Hyper-V, Bluetooth PAN) have no power saving to
             # turn off. The revert still cleans every adapter, also after older versions.
             $netClass = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}"
-            Get-ChildItem $netClass -ErrorAction SilentlyContinue | ForEach-Object {
-                if ((Get-ItemProperty $_.PSPath -Name "NetCfgInstanceId" -ErrorAction SilentlyContinue) -and (([int64](Get-RegVal $_.PSPath "Characteristics")) -band 0x4)) {
-                    Set-ItemProperty -Path $_.PSPath -Name "PnPCapabilities" -Value 24 -Type DWord -Force -ErrorAction SilentlyContinue
-                }
+            # Some drivers come with a value of their own (Killer 0x38, Atheros 0x120): it is noted
+            # per adapter ("-" = there was none) and comes back with the revert.
+            $own = Read-OwnValues "PnPCapabilitiesBefore" '-|[ds]\d+'; $known = $own.Count
+            $cards = @(Get-ChildItem $netClass -ErrorAction SilentlyContinue | Where-Object { (Get-ItemProperty $_.PSPath -Name "NetCfgInstanceId" -ErrorAction SilentlyContinue) -and (([int64](Get-RegVal $_.PSPath "Characteristics")) -band 0x4) })
+            foreach ($c in $cards) {
+                $id = "$(Get-RegVal $c.PSPath "NetCfgInstanceId")"; $cur = Get-RegVal $c.PSPath "PnPCapabilities"
+                if ($own.ContainsKey($id) -or "$cur" -eq "24") { continue }   # 24 without a note: this app's own
+                $own[$id] = if ($null -eq $cur) { "-" } elseif ($cur -is [string]) { "s$cur" } else { "d$cur" }
+            }
+            if ($own.Count -ne $known) { Save-OwnValues "PnPCapabilitiesBefore" $own }
+            foreach ($c in $cards) {
+                Set-ItemProperty -Path $c.PSPath -Name "PnPCapabilities" -Value 24 -Type DWord -Force -ErrorAction SilentlyContinue
             }
             Write-Log "Network adapter power saving disabled"
         }
@@ -2214,11 +2335,19 @@ $AllTweaks = @(
     # == RAM & STORAGE / PAGE FILE ========================================
     [PSCustomObject]@{
         Name     = "Optimize PageFile (System Managed)"
-        Desc     = "Setzt die PageFile-Verwaltung auf automatisch durch Windows. Windows passt die Auslagerungsdatei dynamisch an den RAM-Bedarf an - verhindert sowohl zu kleine als auch zu große PageFiles."
+        Desc     = "Setzt die PageFile-Verwaltung auf automatisch durch Windows. Windows passt die Auslagerungsdatei dynamisch an den RAM-Bedarf an - verhindert sowohl zu kleine als auch zu große PageFiles. Eine von Hand eingestellte Größe merkt sich das Tool: Revert stellt sie wieder ein."
         Category = "RAM & Storage"
         Group    = "Page File"
         Action   = {
             $cs = Get-WmiObject -Class Win32_ComputerSystem -EnableAllPrivileges
+            # A size set by hand (or "no page file") comes back with the revert
+            if ($cs.AutomaticManagedPagefile -eq $false -and -not (Read-PagefileBefore).Count) {
+                $own = @{}; $i = 0
+                foreach ($e in @(Get-RegVal "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management" "PagingFiles" | Where-Object { "$_".Trim() })) { $own["$i"] = "$e".Trim(); $i++ }
+                if (-not $i) { $own["none"] = "-" }
+                Save-OwnValues "PagefileBefore" $own
+                Write-Log "PageFile: earlier setting noted ($(@($own.Values) -join ', '))"
+            }
             $cs.AutomaticManagedPagefile = $true
             $cs.Put() | Out-Null
             Write-Log "PageFile set to system managed"
@@ -2584,7 +2713,7 @@ $AllTweaks = @(
         Category = "Power Plan"
         Group    = "USB & PCI"
         Action   = {
-            Set-PowerAllSchemes "SUB_PCIEXPRESS" "ASPM" 0
+            Set-PowerAllSchemes "501a4d13-42af-4429-9fd1-a8218c268e20" "ee12f906-d277-404b-b6da-e5fa1a576df5" 0
             Write-Log "PCI-E Link State Power Management disabled (all power schemes)"
         }
     },
@@ -2594,7 +2723,7 @@ $AllTweaks = @(
         Category = "Power Plan"
         Group    = "Storage"
         Action   = {
-            Set-PowerAllSchemes "SUB_DISK" "DISKIDLE" 0
+            Set-PowerAllSchemes "0012ee47-9041-4b5d-9b77-535fba8b1442" "6738e2c4-e8a5-4a42-b16a-e040e769756e" 0
             Write-Log "Hard Disk Sleep disabled (timeout = 0, all power schemes)"
         }
     },
@@ -2604,7 +2733,7 @@ $AllTweaks = @(
         Category = "Power Plan"
         Group    = "Display"
         Action   = {
-            Set-PowerAllSchemes "SUB_VIDEO" "VIDEOIDLE" 900 300
+            Set-PowerAllSchemes "7516b95f-f776-4464-8c53-06167f40cc99" "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e" 900 300
             Write-Log "Display Sleep set to 15 min (all power schemes)"
         }
     },
@@ -2614,7 +2743,7 @@ $AllTweaks = @(
         Category = "Power Plan"
         Group    = "Sleep"
         Action   = {
-            Set-PowerAllSchemes "SUB_SLEEP" "STANDBYIDLE" 0
+            Set-PowerAllSchemes "238c9fa8-0aad-41ed-83f4-97be242c8f20" "29f6c1db-86da-48c5-9fdb-f2b67b1f44da" 0
             Write-Log "System Sleep disabled (all power schemes)"
         }
     },
@@ -2624,7 +2753,7 @@ $AllTweaks = @(
         Category = "Power Plan"
         Group    = "Sleep"
         Action   = {
-            Set-PowerAllSchemes "SUB_SLEEP" "RTCWAKE" 0
+            Set-PowerAllSchemes "238c9fa8-0aad-41ed-83f4-97be242c8f20" "bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d" 0
             Write-Log "Wake timers disabled (all power schemes)"
         }
     },
@@ -2634,7 +2763,7 @@ $AllTweaks = @(
         Category = "Power Plan"
         Group    = "CPU"
         Action   = {
-            Set-PowerAllSchemes "SUB_PROCESSOR" "PROCTHROTTLEMIN" 100
+            Set-PowerAllSchemes "54533251-82be-4824-96c1-47b60b740d00" "893dee8e-2bef-41e0-89c6-b55d0929964c" 100
             Write-Log "CPU Minimum Processor State set to 100% (all power schemes)"
         }
     },
@@ -2644,7 +2773,7 @@ $AllTweaks = @(
         Category = "Power Plan"
         Group    = "CPU"
         Action   = {
-            Set-PowerAllSchemes "SUB_PROCESSOR" "PROCTHROTTLEMAX" 100
+            Set-PowerAllSchemes "54533251-82be-4824-96c1-47b60b740d00" "bc5038f7-23e0-4960-96da-33abaf5935ec" 100
             Write-Log "CPU Maximum Processor State set to 100% (all power schemes)"
         }
     }
@@ -2658,6 +2787,9 @@ $RevertActions = @{
 
     # == BLOATWARE (apps removed  --  registry parts only) ===================
     "Remove Xbox Apps" = {
+        foreach ($l in (Get-GameBarLinks)) {
+            if ((Get-RegVal "HKCU:\Software\Classes\$l" "GameOptimizerPro") -eq 1) { Remove-Item -Path "HKCU:\Software\Classes\$l" -Recurse -Force -ErrorAction SilentlyContinue }
+        }
         Write-Log "Revert Xbox Apps: removed apps stay removed -- reinstall them from the Microsoft Store (Xbox app, Game Bar) or use System Restore"
     }
     "Remove Copilot" = {
@@ -2756,10 +2888,6 @@ $RevertActions = @{
     }
 
     # == WINDOWS / CTT ESSENTIALS ==========================================
-    "Prevent Device Companion Apps" = {
-        reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\Device Metadata" /v PreventDeviceMetadataFromNetwork /f 2>$null
-        Write-Log "Revert: Device Companion Apps re-enabled"
-    }
     "Disable Consumer Features" = {
         reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\CloudContent" /v DisableWindowsConsumerFeatures /f 2>$null
         Write-Log "Revert: Windows Consumer Features re-enabled"
@@ -2767,12 +2895,6 @@ $RevertActions = @{
     "Disable Windows Platform Binary Table (WPBT)" = {
         reg delete "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager" /v DisableWpbtExecution /f 2>$null
         Write-Log "Revert: WPBT execution restored to Windows default"
-    }
-    "Disable Store Recommended Search Results" = {
-        $storeDb = "$env:LocalAppData\Packages\Microsoft.WindowsStore_8wekyb3d8bbwe\LocalState\store.db"
-        # Remove only the Deny entry again -- /grant would leave an extra explicit Allow behind
-        if (Test-Path $storeDb) { icacls "$storeDb" /remove:d "*S-1-1-0" 2>$null | Out-Null }
-        Write-Log "Revert: Store recommended search results re-enabled (store.db unlocked)"
     }
     "Disable File Explorer Automatic Folder Discovery" = {
         $bags   = "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags"
@@ -2907,12 +3029,23 @@ $RevertActions = @{
 
     # == PERFORMANCE ======================================================
     "Ultimate Performance Plan" = {
-        # "Balanced" is a built-in scheme with a fixed, well-known GUID on every
-        # Windows install -- use it directly instead of matching the display
-        # name, which is localized (e.g. "Ausbalanciert" on German Windows) and
-        # would silently fail to find the plan on non-English systems.
+        # 1.3.4: back to the plan that was active before. Without a record (applied by 1.3.3 or
+        # older) or when that plan is gone: Balanced -- a built-in scheme with a fixed GUID on every
+        # Windows install, so no matching of the localized name ("Ausbalanciert").
+        $rx = "([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})"
         $balancedGuid = "381b4222-f694-41f0-9685-ff5bb260df2e"
-        if (powercfg -list | Select-String ([regex]::Escape($balancedGuid))) {
+        $ours    = "$(Get-RegVal "HKLM:\SOFTWARE\GameOptimizerPro" "UltimatePerfGuid")"
+        $created = "$((Read-OwnValues "UltimateCreated" $rx)["plan"])"
+        $before  = "$((Read-OwnValues "PlanBefore" $rx)["plan"])"
+        $list    = powercfg -list 2>$null
+        $line    = "$(powercfg /getactivescheme 2>$null)"
+        $active  = if ($line -match $rx) { $matches[1] } else { "" }
+        if ($active -and $active -ne $ours -and $line -notmatch "Ultimate Performance|Ultimative Leistung" -and -not (Test-UltimatePlan $active)) {
+            Write-Log "Revert: another power plan is active by now ($active) -- it stays"
+        } elseif ($before -and $before -ne $ours -and ($list | Select-String ([regex]::Escape($before)))) {
+            powercfg -setactive $before
+            Write-Log "Revert: Power plan set back to the one used before ($before)"
+        } elseif ($list | Select-String ([regex]::Escape($balancedGuid))) {
             powercfg -setactive $balancedGuid
             Write-Log "Revert: Power plan set back to Balanced"
         } else {
@@ -2920,8 +3053,8 @@ $RevertActions = @{
             # (DE/EN). Extract the GUID by pattern, not by column index: the "GUID:"
             # label is localized ("Energieschema-GUID:") so Split()[3] lands on the
             # wrong token on non-English Windows.
-            $match = powercfg -list | Select-String "Balanced|Ausbalanciert" | Select-Object -First 1
-            if ($match -and $match.ToString() -match "([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})") {
+            $match = $list | Select-String "Balanced|Ausbalanciert" | Select-Object -First 1
+            if ($match -and $match.ToString() -match $rx) {
                 $guid = $matches[1]
                 powercfg -setactive $guid
                 Write-Log "Revert: Power plan set back to Balanced (matched by name, GUID: $guid)"
@@ -2929,7 +3062,12 @@ $RevertActions = @{
                 Write-Log "Revert WARNING: Balanced power plan not found -- could not revert power plan"
             }
         }
+        # The plan the tweak created goes with it (powercfg never deletes the active one); a plan
+        # without that note stays in the list.
+        if ($created -and $created -eq $ours) { powercfg -delete $created 2>$null | Out-Null }
         reg delete "HKLM\SOFTWARE\GameOptimizerPro" /v UltimatePerfGuid /f 2>$null
+        Save-OwnValues "UltimateCreated" @{}
+        Save-OwnValues "PlanBefore" @{}
     }
     "Disable Dynamic Tick (bcdedit)" = {
         # Remove all three BCD entries instead of forcing useplatformclock=true.
@@ -3061,11 +3199,23 @@ $RevertActions = @{
         Write-Log "Revert: Nagle keys removed (default restored)"
     }
     "Disable Large Send Offload (LSO)" = {
-        $adapters = Get-NetAdapter | Where-Object { $_.Status -eq "Up" }
-        foreach ($adapter in $adapters) {
-            Enable-NetAdapterLso -Name $adapter.Name -ErrorAction SilentlyContinue
+        # Every adapter that had it on before, connected or not (until 1.3.3 only the connected
+        # ones: switching from cable to Wi-Fi in between left it off on the other). Without a
+        # record: the connected ones and every physical one.
+        $own = Read-OwnValues "LsoBefore" '[01],[01]'; $n = 0; $done = @(); $noted = [bool]$own.Count
+        foreach ($adapter in @(Get-NetAdapter)) {
+            $id = "$($adapter.InterfaceGuid)"; $which = @{}
+            if ($noted) {
+                if (-not $own.ContainsKey($id)) { continue }
+                if ($own[$id] -eq '1,0') { $which.IPv4 = $true } elseif ($own[$id] -eq '0,1') { $which.IPv6 = $true }
+            } elseif ($adapter.Status -ne "Up" -and -not $adapter.HardwareInterface) { continue }
+            Enable-NetAdapterLso -Name $adapter.Name @which -ErrorAction SilentlyContinue
+            $done += $id
+            $n++
         }
-        Write-Log "Revert: LSO re-enabled on all active adapters"
+        foreach ($id in $done) { $own.Remove($id) }
+        Save-OwnValues "LsoBefore" $own   # an adapter that is unplugged right now keeps its note
+        Write-Log "Revert: LSO back on ($n adapter(s))"
     }
     "Disable Network Throttling Index" = {
         reg add "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile" /v NetworkThrottlingIndex /t REG_DWORD /d 10 /f | Out-Null
@@ -3096,12 +3246,20 @@ $RevertActions = @{
     # == NETWORK  --  ADAPTER ================================================
     "Disable Network Adapter Power Saving" = {
         $netClass = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}"
+        # Only where the tweak's 24 is still there: back to the noted value, or removed. Until 1.3.3
+        # the value was deleted on every adapter, also one the driver's setup had written.
+        $own = Read-OwnValues "PnPCapabilitiesBefore" '-|[ds]\d+'
         Get-ChildItem $netClass -ErrorAction SilentlyContinue | ForEach-Object {
-            if (Get-ItemProperty $_.PSPath -Name "NetCfgInstanceId" -ErrorAction SilentlyContinue) {
-                Remove-ItemProperty -Path $_.PSPath -Name "PnPCapabilities" -Force -ErrorAction SilentlyContinue
+            $id = "$(Get-RegVal $_.PSPath "NetCfgInstanceId")"
+            if ($id -and "$(Get-RegVal $_.PSPath "PnPCapabilities")" -eq "24") {
+                $v = "$($own[$id])"
+                if ($v -match '^d(\d+)$') { Set-ItemProperty -Path $_.PSPath -Name "PnPCapabilities" -Value ([int]$matches[1]) -Type DWord -Force -ErrorAction SilentlyContinue }
+                elseif ($v -match '^s(\d+)$') { Set-ItemProperty -Path $_.PSPath -Name "PnPCapabilities" -Value $matches[1] -Type String -Force -ErrorAction SilentlyContinue }
+                else { Remove-ItemProperty -Path $_.PSPath -Name "PnPCapabilities" -Force -ErrorAction SilentlyContinue }
             }
         }
-        Write-Log "Revert: Network adapter power saving restored to Windows default"
+        Save-OwnValues "PnPCapabilitiesBefore" @{}
+        Write-Log "Revert: Network adapter power saving back to what each adapter had before"
     }
     "Disable Delivery Optimization (P2P Windows Update)" = {
         reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization" /v DODownloadMode /f 2>$null
@@ -3119,7 +3277,17 @@ $RevertActions = @{
 
     # == RAM & STORAGE ====================================================
     "Optimize PageFile (System Managed)" = {
-        Write-Log "Revert: PageFile was set to System Managed  --  already the Windows default"
+        $own = Read-PagefileBefore
+        # only drives that are still there; "none" = the user had switched the page file off
+        $files = @($own.Keys | Where-Object { $_ -ne "none" } | Sort-Object | ForEach-Object { $own[$_] } | Where-Object { Test-Path -LiteralPath "$($_.Substring(0, 2))\" })
+        if ($files.Count -or $own.ContainsKey("none")) {
+            $cs = Get-WmiObject -Class Win32_ComputerSystem -EnableAllPrivileges
+            $cs.AutomaticManagedPagefile = $false
+            $cs.Put() | Out-Null
+            Set-ItemProperty -Path "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management" -Name "PagingFiles" -Value ([string[]]$files) -Type MultiString -ErrorAction Stop
+            Write-Log "Revert: PageFile back to the earlier setting ($(if ($files.Count) { $files -join ', ' } else { 'no page file' })) -- takes effect after a restart"
+        } else { Write-Log "Revert: PageFile stays System Managed  --  the Windows default, no other setting was noted" }
+        Save-OwnValues "PagefileBefore" @{}
     }
     "Clear PageFile on Shutdown" = {
         reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management" /v ClearPageFileAtShutdown /t REG_DWORD /d 0 /f | Out-Null
@@ -3260,39 +3428,39 @@ $RevertActions = @{
     # == POWER PLAN =======================================================
     "Disable USB Selective Suspend" = {
         $n = Reset-PowerSetting "2a737441-1930-4402-8d77-b2bebba308a3" "48e6b7a6-50f5-4782-a5d4-53bb8f07e226"
-        Write-Log "Revert: USB Selective Suspend back to the Windows default of each power plan ($n plan(s))"
+        Write-Log "Revert: USB Selective Suspend back to the earlier value (or the Windows default) of each power plan ($n plan(s))"
     }
     "Disable USB 3 Link Power Management" = {
         $n = Reset-PowerSetting "2a737441-1930-4402-8d77-b2bebba308a3" "d4e98f31-5ffe-4ce1-be31-1b38b384c009"
-        Write-Log "Revert: USB 3 link power management back to the Windows default of each power plan ($n plan(s))"
+        Write-Log "Revert: USB 3 link power management back to the earlier value (or the Windows default) of each power plan ($n plan(s))"
     }
     "Disable PCI-E Link State Power Management" = {
         $n = Reset-PowerSetting "501a4d13-42af-4429-9fd1-a8218c268e20" "ee12f906-d277-404b-b6da-e5fa1a576df5"
-        Write-Log "Revert: PCI-E link state power management back to the Windows default of each power plan ($n plan(s))"
+        Write-Log "Revert: PCI-E link state power management back to the earlier value (or the Windows default) of each power plan ($n plan(s))"
     }
     "Disable Hard Disk Sleep" = {
         $n = Reset-PowerSetting "0012ee47-9041-4b5d-9b77-535fba8b1442" "6738e2c4-e8a5-4a42-b16a-e040e769756e"
-        Write-Log "Revert: hard disk sleep back to the Windows default of each power plan ($n plan(s))"
+        Write-Log "Revert: hard disk sleep back to the earlier value (or the Windows default) of each power plan ($n plan(s))"
     }
     "Set Display Sleep = 15 Minutes" = {
         $n = Reset-PowerSetting "7516b95f-f776-4464-8c53-06167f40cc99" "3c0bc021-c8a8-4e07-a973-6b14cbcb2b7e"
-        Write-Log "Revert: display sleep back to the Windows default of each power plan ($n plan(s))"
+        Write-Log "Revert: display sleep back to the earlier value (or the Windows default) of each power plan ($n plan(s))"
     }
     "Disable Sleep (System)" = {
         $n = Reset-PowerSetting "238c9fa8-0aad-41ed-83f4-97be242c8f20" "29f6c1db-86da-48c5-9fdb-f2b67b1f44da"
-        Write-Log "Revert: system sleep back to the Windows default of each power plan ($n plan(s))"
+        Write-Log "Revert: system sleep back to the earlier value (or the Windows default) of each power plan ($n plan(s))"
     }
     "Disable Wake Timers" = {
         $n = Reset-PowerSetting "238c9fa8-0aad-41ed-83f4-97be242c8f20" "bd3b718a-0680-4d9d-8ab2-e1d2b4ac806d"
-        Write-Log "Revert: wake timers back to the Windows default of each power plan ($n plan(s))"
+        Write-Log "Revert: wake timers back to the earlier value (or the Windows default) of each power plan ($n plan(s))"
     }
     "CPU Minimum Processor State = 100%" = {
         $n = Reset-PowerSetting "54533251-82be-4824-96c1-47b60b740d00" "893dee8e-2bef-41e0-89c6-b55d0929964c"
-        Write-Log "Revert: CPU minimum processor state back to the Windows default of each power plan ($n plan(s))"
+        Write-Log "Revert: CPU minimum processor state back to the earlier value (or the Windows default) of each power plan ($n plan(s))"
     }
     "CPU Maximum Processor State = 100%" = {
         $n = Reset-PowerSetting "54533251-82be-4824-96c1-47b60b740d00" "bc5038f7-23e0-4960-96da-33abaf5935ec"
-        Write-Log "Revert: CPU maximum processor state back to the Windows default of each power plan ($n plan(s))"
+        Write-Log "Revert: CPU maximum processor state back to the earlier value (or the Windows default) of each power plan ($n plan(s))"
     }
 }
 
@@ -3317,7 +3485,12 @@ $CheckFunctions = @{
 
     # BLOATWARE
     # Every package the Apply removes, for every account (Microsoft.XboxGameCallableUI is part of Windows)
-    "Remove Xbox Apps"                   = { $pats = Get-XboxPatterns; $null -eq (Get-AllAppx | Where-Object { $pats -contains $_.Name -and -not $_.NonRemovable } | Select-Object -First 1) }
+    # the apps are gone AND the Game Bar links lead somewhere (else Windows asks for an app)
+    "Remove Xbox Apps"                   = {
+        $pats = Get-XboxPatterns
+        if (Get-AllAppx | Where-Object { $pats -contains $_.Name -and -not $_.NonRemovable } | Select-Object -First 1) { return $false }
+        @(Get-GameBarLinks | Where-Object { -not (Test-GameBarLink $_) }).Count -eq 0
+    }
     # Check the APP, not the policy: Microsoft marks TurnOffWindowsCopilot as deprecated
     # and it doesn't apply to the new Copilot app -- the policy could stay green while
     # an update had quietly reinstalled Copilot. NonRemovable system packages are
@@ -3373,17 +3546,8 @@ $CheckFunctions = @{
     }
 
     # CTT ESSENTIALS
-    "Prevent Device Companion Apps" = { (Get-RegVal "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Device Metadata" "PreventDeviceMetadataFromNetwork") -eq 1 }
     "Disable Consumer Features" = { if (-not (Test-EnterpriseEdition)) { return $null }; (Get-RegVal "HKLM:\SOFTWARE\Policies\Microsoft\Windows\CloudContent" "DisableWindowsConsumerFeatures") -eq 1 }
     "Disable Windows Platform Binary Table (WPBT)" = { (Get-RegVal "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager" "DisableWpbtExecution") -eq 1 }
-    # Apply puts a Deny ACE for Everyone (SID S-1-1-0) on store.db. SDDL writes
-    # Everyone as the locale-independent alias WD, so this works on every language.
-    # If Windows doesn't let us read the ACL, the status stays unknown (null).
-    "Disable Store Recommended Search Results" = {
-        $storeDb = "$env:LocalAppData\Packages\Microsoft.WindowsStore_8wekyb3d8bbwe\LocalState\store.db"
-        if (-not (Test-Path $storeDb)) { return $null }
-        try { [bool]([regex]::IsMatch((Get-Acl -LiteralPath $storeDb -ErrorAction Stop).Sddl, '\(D;[^)]*;;;WD\)')) } catch { $null }
-    }
     "Disable File Explorer Automatic Folder Discovery" = { (Get-RegVal "HKCU:\Software\Classes\Local Settings\Software\Microsoft\Windows\Shell\Bags\AllFolders\Shell" "FolderType") -eq "NotSpecified" }
     "Run Disk Cleanup" = { $null }
 
@@ -3769,10 +3933,8 @@ $TweakDescEN = @{
     "Exclude Drivers from Windows Update" = "Pro and up only: Windows Update no longer installs drivers (official policy 'Do not include drivers with Windows Updates'). Stops Windows from replacing, say, your freshly installed graphics driver with an older one. You then get drivers from the maker yourself (NVIDIA App, AMD Software, the board's website). Security and feature updates keep coming. No effect on Home -- greyed out there."
     "Hold Feature Updates (Stay on Current Version)" = "Pro and up only: keeps Windows on the installed version (e.g. 26H2) -- the next big feature update is not installed automatically. Monthly security updates keep coming. The version is read when you apply, never hard-coded. Important: every Windows version only gets updates for a limited time (Home and Pro 24 months) -- revert in time so you are not left without security updates. No effect on Home -- greyed out there."
     "Disable Automatic Windows Updates" = "Windows no longer downloads and installs updates on its own -- security updates included. They only come when you click 'Check for updates' under Settings > Windows Update yourself. Also sets active hours 8:00 to 2:00 (no automatic restart in that time). Stops downloads and restarts while gaming, but: if you don't check for updates yourself regularly, you go without security updates. If you only want no restarts while gaming, set just the active hours (Settings > Windows Update > Advanced options). In no preset."
-    "Prevent Device Companion Apps"       = "Stops Windows from downloading device metadata from the network and auto-installing or suggesting companion apps for connected devices. Saves background traffic and unwanted app installs."
     "Disable Consumer Features" = "Enterprise / Education only: sets the official 'Turn off Microsoft consumer experiences' policy (1:1 from WinUtil). According to Microsoft, Home and Pro don't read it -- greyed out there; on those editions 'Stop Auto-Installed Suggested Apps' (Windows tab, Bloatware) stops the silent installs of suggested apps."
     "Disable Windows Platform Binary Table (WPBT)" = "Disables execution of the Windows Platform Binary Table, preventing motherboard/OEM firmware from silently injecting programs into Windows at every boot. Pure security tweak."
-    "Disable Store Recommended Search Results" = "Locks the Microsoft Store's store.db via file permissions so the Store stops showing recommended/sponsored search results. Fully reversible."
     "Disable File Explorer Automatic Folder Discovery" = "Sets every folder to 'General items' so Explorer stops auto-detecting folder types -- opens large folders noticeably faster. Sign out / restart required."
     "Run Disk Cleanup"                    = "Runs Windows Disk Cleanup with a fixed list: temporary files, caches, update leftovers, crash and log files. The Recycle Bin, the Downloads folder, the previous Windows version (Windows.old) and drivers are left alone. Then DISM cleans up old Windows Update components. One-time action, can take 5-15 minutes -- the window stays usable and the status bar counts the seconds."
     "Show File Extensions"                        = "Shows file extensions in Explorer (e.g. .exe, .txt, .jpg). Important for security -- disguised files like 'photo.jpg.exe' become immediately visible."
@@ -3782,7 +3944,7 @@ $TweakDescEN = @{
     "Num Lock on Startup"                         = "Enables NumLock automatically at system startup and on the login screen. Handy if you want to use the numpad right away."
     "Disable Lock Screen"                         = "Disables the lock screen. On start/wake it goes straight to the login field -- saves a click or swipe. Pro and up: Windows Home doesn't read this policy according to Microsoft, so it is greyed out there."
     "Enable Long Paths"                           = "Enables paths longer than 260 characters. Helpful for deep folder structures, game mods, Node projects etc. -- prevents 'path too long' errors."
-    "Remove Xbox Apps" = "Removes the Xbox Game Bar, Xbox Identity Provider, Xbox TCUI and the speech overlay (on Windows 10 also the old Xbox app). These apps run in the background even without an Xbox. WARNING: afterwards the Xbox sign-in for Game Pass and Microsoft Store games (Xbox Identity Provider), Xbox mode and Game Bar recordings are missing until you reinstall the apps from the Microsoft Store. The Xbox app itself (Game Pass) stays. Steam, Epic and other games keep working."
+    "Remove Xbox Apps" = "Removes the Xbox Game Bar, Xbox Identity Provider, Xbox TCUI and the speech overlay (on Windows 10 also the old Xbox app). These apps run in the background even without an Xbox. WARNING: afterwards the Xbox sign-in for Game Pass and Microsoft Store games (Xbox Identity Provider), Xbox mode and Game Bar recordings are missing until you reinstall the apps from the Microsoft Store. The Xbox app itself (Game Pass) stays. Steam, Epic and other games keep working. So that Windows doesn't ask for an app to open 'ms-gamingoverlay' afterwards, those links lead nowhere -- use 'Revert selected' before you reinstall the Game Bar."
     "Remove Copilot"                              = "Removes the Copilot app (AI assistant) for all accounts and also sets the old 'Turn off Windows Copilot' policy. According to Microsoft that policy only affects the former Copilot sidebar built into Windows, not today's Copilot app -- removing the app is what counts. It comes back through the Microsoft Store. Microsoft 365 Copilot in Office is not touched."
     "Remove OneDrive"                             = "Completely uninstalls OneDrive including autostart and Explorer integration. Local files remain untouched."
     "Remove Windows Recall"                       = "Disables AND removes Windows Recall  --  the AI feature that takes screenshots of your activity. Uses Microsoft's official policies: Recall not allowed + Recall component removed from the system (existing snapshots are deleted), plus 'snapshots off' -- Windows reads that one only on Enterprise / Education according to Microsoft; on Home and Pro the other two steps make sure Recall is gone. Restart required."
@@ -3802,7 +3964,7 @@ $TweakDescEN = @{
     "Disable Scheduled Telemetry Tasks" = "Disables the scheduled Windows tasks that collect and send telemetry and usage data: the compatibility appraiser and the inventory of installed programs (MareBackup), the Customer Experience Improvement Program (CEIP), disk diagnostics, feedback prompts, the upload of collected error reports and the power efficiency analysis. Tasks this Windows doesn't have are skipped. A big Windows update can switch single ones back on -- the drift check reports it."
     "Disable Input & Speech Data Collection" = "Turns off data collection for input and speech, as under Settings > Privacy: online speech recognition, inking & typing personalization (Windows no longer learns from your typing, handwriting and contacts), 'improve inking and typing', tailored experiences with diagnostic data and feedback prompts (frequency 'Never', from Pro also by policy). Websites can no longer read your language list, and Windows stops tracking which apps you start -- so 'Most used' in Start stays empty. Dictation with Win+H can be limited without online speech recognition. Works on every edition."
     "Disable Remote Assistance" = "Turns off Windows Remote Assistance (System Properties > Remote: 'Allow Remote Assistance connections to this computer'). Nobody can connect to your PC through an invitation any more. Remote Desktop, the Quick Assist app and tools like AnyDesk or TeamViewer are not affected. Works on every edition."
-    "Ultimate Performance Plan"                   = "Activates the 'Ultimate Performance' power plan and sets it to always-on: Windows stops throttling CPU cores AND the PC no longer sleeps -- display, disks and system stay on (no timeout). Maximum performance at all times. Increases power consumption. On laptops 'always on' applies only while plugged in."
+    "Ultimate Performance Plan"                   = "Activates the 'Ultimate Performance' power plan and sets it to always-on: Windows stops throttling CPU cores AND the PC no longer sleeps -- display, disks and system stay on (no timeout). Maximum performance at all times. Increases power consumption. On laptops 'always on' applies only while plugged in. Revert switches back to the plan that was active before."
     "Disable Dynamic Tick (bcdedit)"   = "Formerly 'Disable HPET'. Uses bcdedit to turn off the 'dynamic tick' (the timer keeps ticking while the PC is idle) and to make Windows use the platform clock for the tick (useplatformtick). A forced HPET (useplatformclock) is removed -- the tweak does not switch HPET itself off, only the BIOS can. Some gamers report smoother frame times, which is not proven; Microsoft documents both options as debugging settings, and the PC draws a bit more power at idle. That's why it is in no preset. Restart required."
     "Allow Global Timer Resolution (Windows 11)"                  = "Since Windows 10 2004 a raised timer resolution only applies to the program that requests it - on Windows 11 not even while that program is minimized. This restores the old system-wide behavior. It is the prerequisite for timer tools such as TimerResolution or ISLC; it does NOT set a resolution by itself - games request their ~1 ms anyway. Restart required."
     "Disable Prefetch & Superfetch"               = "Turns off Prefetch and the SysMain (Superfetch) service. According to Microsoft both keep Windows fast: Windows and frequently used apps and games are loaded into free memory ahead of time and start faster -- from SSDs too. A gain for gaming from turning them off is not proven; Windows and programs tend to start a little slower afterwards. The memory SysMain fills is only a cache Windows frees the moment a game needs it. Only worth it if SysMain demonstrably causes trouble on your PC. In no preset."
@@ -3832,7 +3994,7 @@ $TweakDescEN = @{
     "Disable Energy-Efficient Ethernet"           = "Turns off Energy-Efficient Ethernet (EEE, 'Green Ethernet') on every wired adapter that offers it. With EEE the link drops into a power-saving state during pauses and has to wake up for the next packet, which can cause small latency spikes. Costs practically nothing on a desktop. Only settings the driver itself offers are changed. Takes effect after a restart."
     "Disable Interrupt Moderation"                = "The network adapter reports every packet right away instead of collecting several and reporting them together. Lowers network latency by a fraction of a millisecond, but causes noticeably more CPU load at high download rates. Meant for online games - if you often download big files or stream, better leave it on. Only settings the driver itself offers are changed. Takes effect after a restart."
     "Disable Delivery Optimization (P2P Windows Update)" = "Disables Windows Delivery Optimization. Windows only downloads updates directly from Microsoft instead of sharing bandwidth with other PCs on your network/the internet (P2P). Prevents unexpected bandwidth usage while gaming."
-    "Optimize PageFile (System Managed)"          = "Sets the pagefile to system managed. Windows dynamically adjusts it to RAM needs  --  prevents both too-small and too-large pagefiles."
+    "Optimize PageFile (System Managed)"          = "Sets the pagefile to system managed. Windows dynamically adjusts it to RAM needs  --  prevents both too-small and too-large pagefiles. A size you set by hand is remembered: Revert puts it back."
     "Clear PageFile on Shutdown"                  = "Clears the pagefile on every shutdown. Prevents sensitive data from remaining on disk after reboot. Good for privacy."
     "Disable Memory Compression"                  = "Turns off memory compression. Windows only compresses memory contents when RAM runs low -- instead of paging them out to disk. With plenty of RAM (16 GB and more) that rarely happens while gaming, so turning it off saves next to nothing; if RAM does run low, Windows pages out more without compression, which is slower. Restart required."
     "Enable SSD TRIM"                             = "Enables TRIM for all connected SSDs. Informs the SSD about unused blocks  --  maintains SSD performance long-term and extends lifespan."
@@ -4190,7 +4352,7 @@ Set-Splash "Building the interface ..." 22
                                         <TextBlock Text="Apply selected" FontWeight="SemiBold"/>
                                     </StackPanel>
                                 </Button>
-                                <Button Name="BtnRevertSel" Style="{StaticResource GopBtn}" Margin="8,0,0,0" ToolTip="Sets only the ticked tweaks back to the Windows default">
+                                <Button Name="BtnRevertSel" Style="{StaticResource GopBtn}" Margin="8,0,0,0" ToolTip="Sets only the ticked tweaks back -- to the Windows default, or to your own earlier value where one was noted">
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="&#xE7A7;" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="13" Margin="0,0,7,0" VerticalAlignment="Center"/>
                                         <TextBlock Text="Revert selected"/>
@@ -5085,9 +5247,11 @@ function Remove-FromBaseline([string[]]$Names, [string]$Why = 're-apply declined
 }
 
 # Current status of one tweak, read fresh ($true only when its check says so)
-function Test-TweakActive([string]$Name) {
-    if (-not $CheckFunctions.ContainsKey($Name)) { return $false }
-    try { (& $CheckFunctions[$Name]) -eq $true } catch { $false }
+# $true / $false, $null = this PC doesn't have the setting or Windows can't report it right now
+function Get-TweakStatus([string]$Name) {
+    if (-not $CheckFunctions.ContainsKey($Name)) { return $null }
+    try { $r = & $CheckFunctions[$Name] } catch { return $null }
+    if ($r -eq $true) { $true } elseif ($r -eq $false) { $false } else { $null }
 }
 
 # System Protection (System Restore) for the Windows drive: $true on, $false off. Windows lists
@@ -6339,7 +6503,7 @@ function Build-BackupsPage {
     Add-Grid2 $grid (& $mk 'System Restore' $U.GREEN 'A restore point is created before every Apply that removes apps; if System Protection is off, you are asked first. Removed apps also come back through the Microsoft Store. Everything else has its own revert and is in the registry backup.' @() $b3 -TextDE 'Vor jedem Apply, das Apps entfernt, wird ein Wiederherstellungspunkt erstellt; ist der Computerschutz aus, wirst du vorher gefragt. Entfernte Apps kommen auch über den Microsoft Store zurück. Alles andere hat einen eigenen Revert und steckt im Registry-Backup.')
     $b4 = New-Btn 'Revert all ...' $U.AMBER '#1a1205' 0xE7A7 -Bold
     $b4.Add_Click({ $BtnRevertAll.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent))) })
-    Add-Grid2 $grid (& $mk 'Revert all' $U.AMBER 'Sets every tweak GameOptimizerPro applied back to the Windows default -- without System Restore; some changes only show after a restart. Settings you made yourself stay. Removed apps come back through the Microsoft Store or System Restore.' @() $b4 -TextDE 'Setzt jeden Tweak, den GameOptimizerPro angewendet hat, auf den Windows-Standard zurück -- ohne Systemwiederherstellung; manche Änderungen wirken erst nach einem Neustart. Einstellungen, die du selbst gemacht hast, bleiben. Entfernte Apps kommen über den Microsoft Store oder die Systemwiederherstellung zurück.')
+    Add-Grid2 $grid (& $mk 'Revert all' $U.AMBER 'Sets every tweak GameOptimizerPro applied back to the Windows default (or your own earlier value where one was noted) -- without System Restore; some changes only show after a restart. Settings you made yourself stay. Removed apps come back through the Microsoft Store or System Restore.' @() $b4 -TextDE 'Setzt jeden Tweak, den GameOptimizerPro angewendet hat, auf den Windows-Standard zurück (oder auf deinen eigenen früheren Wert, wo einer gemerkt wurde) -- ohne Systemwiederherstellung; manche Änderungen wirken erst nach einem Neustart. Einstellungen, die du selbst gemacht hast, bleiben. Entfernte Apps kommen über den Microsoft Store oder die Systemwiederherstellung zurück.')
     Add-Grid2 $grid (& $mk 'Drift check' $U.WIN11 'After every Apply the active tweaks are recorded. At every start the tool checks whether a Windows update reset any of them and offers to re-apply them -- no background process, no autostart.' @(
         (New-Text "Baseline: $(Get-BaselineSummary)" 12 $U.DIM 'Normal' -Wrap -Margin 0, 8, 0, 0 -DE "Aufzeichnung: $(Get-BaselineSummary -DE)")) $null -TextDE 'Nach jedem Apply werden die aktiven Tweaks aufgezeichnet. Bei jedem Start prüft das Tool, ob ein Windows-Update welche davon zurückgesetzt hat, und bietet an, sie erneut anzuwenden -- kein Hintergrundprozess, kein Autostart.')
     $BackupsPanel.Children.Add($grid) | Out-Null
@@ -6362,7 +6526,7 @@ function Update-LangButton {
 $Script:PresetMinimal = @(
     "Disable Telemetry & Data Collection","Disable Activity History","Disable Advertising ID",
     "Disable Location Tracking","Disable Scheduled Telemetry Tasks",
-    "Prevent Device Companion Apps","Disable Consumer Features","Disable Windows Platform Binary Table (WPBT)",
+    "Disable Consumer Features","Disable Windows Platform Binary Table (WPBT)",
     "Disable Power Throttling",
     "Enable Game Mode","CPU Priority for Games (Win32Priority)","MMCSS Gaming Profile (High Priority)",
     "Disable Mouse Acceleration","Show File Extensions",
@@ -6376,7 +6540,7 @@ $Script:PresetBalanced = $Script:PresetMinimal + @(
     "Disable Input & Speech Data Collection","Disable Remote Assistance",
     "Ultimate Performance Plan","Allow Global Timer Resolution (Windows 11)",
     "Optimize Visual Effects (Performance Mode)","Disable Startup App Delay","Disable Bing in Windows Search",
-    "Disable Store Recommended Search Results","Disable File Explorer Automatic Folder Discovery",
+    "Disable File Explorer Automatic Folder Discovery",
     "Disable Xbox Game Bar",
     "Enable Hardware-Accelerated GPU Scheduling (HAGS)",
     "Disable Audio Enhancements","Optimize MMCSS Audio Profile","Set Audio Service High Priority","Disable Windows Sound Scheme",
@@ -6456,7 +6620,7 @@ Set-Expl ($Window.FindName("BiosSub")) "Every platform with the BIOS settings th
 foreach ($x in @(
     @('LegendGrey', "Grey: one-time actions (nothing lasting to check) and tweaks that don't apply to this PC, e.g. for a network adapter without that setting", "Grau: einmalige Aktionen (nichts Dauerhaftes zu prüfen) und Tweaks, die auf diesen PC nicht zutreffen, z. B. für einen Netzwerkadapter ohne diese Einstellung"),
     @('BtnVerify', 'Re-checks the live status of every tweak and ticks the ones that are already active', 'Prüft den Live-Status aller Tweaks neu und hakt die an, die schon aktiv sind'),
-    @('BtnRevertSel', 'Sets only the ticked tweaks back to the Windows default', 'Setzt nur die angehakten Tweaks auf den Windows-Standard zurück'),
+    @('BtnRevertSel', 'Sets only the ticked tweaks back -- to the Windows default, or to your own earlier value where one was noted', 'Setzt nur die angehakten Tweaks zurück - auf den Windows-Standard oder deinen eigenen früheren Wert, wo einer gemerkt wurde'),
     @('BtnStartup', 'Opens the Startup Manager in its own window', 'Öffnet den Startup Manager in einem eigenen Fenster'),
     @('BtnServices', 'Opens the Services Manager in its own window', 'Öffnet den Services Manager in einem eigenen Fenster'),
     @('BtnLang', 'Switches the explanations between English and German. Names and buttons stay English.', 'Schaltet die Erklärungen zwischen Englisch und Deutsch um. Namen und Schaltflächen bleiben Englisch.'))) {
@@ -6630,8 +6794,15 @@ $BtnApply.Add_Click({
     # Tweaks already in effect are left alone. Running them again re-deleted every folder view,
     # restarted Explorer and asked for a restore point for apps that were long gone (after
     # "Verify" every active tweak is ticked). One-time actions (cleanups) always run.
+    $already = @(); $unread = @()
     Start-StatusPass
-    try { $already = @($selected | Where-Object { $Script:OneTimeNames -notcontains $_.Name -and (Test-TweakActive $_.Name) }) } finally { Stop-StatusPass }
+    try {
+        foreach ($t in $selected) {
+            if ($Script:OneTimeNames -contains $t.Name) { continue }
+            $s = Get-TweakStatus $t.Name
+            if ($s) { $already += $t } elseif ($null -eq $s) { $unread += $t.Name }
+        }
+    } finally { Stop-StatusPass }
     $selected = @($selected | Where-Object { $already -notcontains $_ })
     if ($selected.Count -eq 0) {
         [System.Windows.MessageBox]::Show("All $($already.Count) ticked tweak(s) are already active -- nothing to do.", "GameOptimizerPro", [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Information) | Out-Null
@@ -6747,8 +6918,8 @@ $BtnApply.Add_Click({
     }
 
     # Registry backup (independent of restore-point success -- always runs)
-    $Script:LastBackupDir = Backup-Registry -Label "PreApply"
-    Set-Status "Registry backup saved. Applying tweaks..."
+    if (-not (Confirm-RegistryBackup "PreApply")) { Set-Status "Stopped -- nothing was changed."; return }
+    Set-Status "Applying tweaks..."
 
     # Apply tweaks. Each one is recorded the moment it ran -- until 1.2.7 the record was written
     # after the last tweak, and an app closed halfway (or a crash) left applied tweaks unrecorded.
@@ -6778,25 +6949,31 @@ $BtnApply.Add_Click({
     # Tweaks that only take effect after a restart are not counted here.
     $notActive = @($selected | Where-Object { $failedNames -notcontains $_.Name -and $Script:RestartTweaks -notcontains $_.Name -and $Script:TweakState[$_.Name] -eq 'inactive' } | ForEach-Object { $_.Name })
     foreach ($nm in $notActive) { Write-Log "NOT ACTIVE after Apply: $nm (Windows reports it as not in effect)" }
-    $okCount = $total - $failedNames.Count - $notActive.Count
-    Set-Status "Done! $okCount of $total tweaks applied$(if ($failedNames.Count + $notActive.Count) { " -- $($failedNames.Count + $notActive.Count) not in effect, see the log" })$(if ($already.Count) { " ($($already.Count) were already active)" }). Log: $LogFile"
+    # No status before AND after (no network adapter with that option, no playback device): nothing to
+    # apply here. Until 1.3.3 these counted as applied and were recorded -- plugging in such a device
+    # later then looked like "Windows switched it back".
+    $notHere = @($unread | Where-Object { $nm = $_; $failedNames -notcontains $nm -and $Script:TweakState[$nm] -eq 'unknown' -and @($selected | Where-Object { $_.Name -eq $nm }).Count })
+    foreach ($nm in $notHere) { Write-Log "NOT COUNTED: $nm (this PC doesn't have the setting, or Windows can't report it)" }
+    $okCount = $total - $failedNames.Count - $notActive.Count - $notHere.Count
+    Set-Status "Done! $okCount of $total tweaks applied$(if ($failedNames.Count + $notActive.Count) { " -- $($failedNames.Count + $notActive.Count) not in effect, see the log" })$(if ($notHere.Count) { " -- $($notHere.Count) not available on this PC" })$(if ($already.Count) { " ($($already.Count) were already active)" }). Log: $LogFile"
     $listOf = { param($names) $s = @($names | Select-Object -First 8) -join "`n  - "; if (@($names).Count -gt 8) { $s += "`n  ... and $(@($names).Count - 8) more" }; "  - $s" }
     $problems = ""
     if ($failedNames.Count) { $problems += "`n`nFailed (details in the log):`n" + (& $listOf $failedNames) }
     if ($notActive.Count)   { $problems += "`n`nApplied, but Windows reports them as not in effect (often a policy, antivirus or a driver without that option -- see the log):`n" + (& $listOf $notActive) }
+    $skipped = if ($notHere.Count) { "`n`nNot counted -- this PC doesn't have the setting, or Windows can't report it right now:`n" + (& $listOf $notHere) } else { "" }
 
     # The record keeps what THIS app applied and is in effect now (restart tweaks count once
     # applied) -- the drift check at the next start and "Revert all" work from it. A tweak Windows
     # reports as not in effect is dropped again, unless an earlier Apply had recorded it already.
-    $applied = @($selected | Where-Object { $Script:OneTimeNames -notcontains $_.Name -and $failedNames -notcontains $_.Name -and $notActive -notcontains $_.Name } | ForEach-Object { $_.Name })
-    $unrecord = @($notActive | Where-Object { $recordedBefore -notcontains $_ })
+    $applied = @($selected | Where-Object { $Script:OneTimeNames -notcontains $_.Name -and $failedNames -notcontains $_.Name -and $notActive -notcontains $_.Name -and $notHere -notcontains $_.Name } | ForEach-Object { $_.Name })
+    $unrecord = @(@($notActive) + @($notHere) | Where-Object { $recordedBefore -notcontains $_ })
     if ($unrecord.Count) { Remove-FromBaseline $unrecord 'not in effect after the Apply' }
     Save-Baseline -Add $applied
 
     # A restart / sign-out only matters for some tweaks -- no question after a cleanup
-    $needRestart = @($selected | Where-Object { $failedNames -notcontains $_.Name -and ($Script:RestartTweaks -contains $_.Name -or $Script:SignOutTweaks -contains $_.Name) } | ForEach-Object { $_.Name })
+    $needRestart = @($selected | Where-Object { $failedNames -notcontains $_.Name -and $notHere -notcontains $_.Name -and ($Script:RestartTweaks -contains $_.Name -or $Script:SignOutTweaks -contains $_.Name) } | ForEach-Object { $_.Name })
     [System.Windows.MessageBox]::Show(
-        "$okCount of $total tweaks applied.$(if ($already.Count) { " $($already.Count) ticked tweak(s) were already active." })$problems$(if ($needRestart.Count) { "`n`nSome of them take effect after a restart (or signing out and in)." })`nLog saved to:`n$LogFile`n`nRegistry backup (.reg files) saved to:`n$Script:LastBackupDir",
+        "$okCount of $total tweaks applied.$(if ($already.Count) { " $($already.Count) ticked tweak(s) were already active." })$problems$skipped$(if ($needRestart.Count) { "`n`nSome of them take effect after a restart (or signing out and in)." })`nLog saved to:`n$LogFile`n`nRegistry backup (.reg files$(if ($Script:BackupProblems.Count) { ', not complete' })) saved to:`n$Script:LastBackupDir",
         "GameOptimizerPro -- Done",
         [System.Windows.MessageBoxButton]::OK,
         $(if ($problems) { [System.Windows.MessageBoxImage]::Warning } else { [System.Windows.MessageBoxImage]::Information })
@@ -6844,7 +7021,9 @@ $BtnRevertAll.Add_Click({
         "           - Opens the Windows wizard, your PC reboots (~5-10 min)`n`n" +
         "  NO   ->  Quick Reset (Recommended)`n" +
         "           - The $($cands.Count) tweak(s) GameOptimizerPro applied on this PC go back`n" +
-        "             to the Windows default; settings you made yourself stay`n" +
+        "             to the Windows default, or to your own earlier value where one`n" +
+        "             was noted (page file, power plan, DNS ...); settings you made`n" +
+        "             yourself stay`n" +
         $(if ($oldList.Count) { "           - $($oldList.Count) more from the record of an older version (1.2.5 or`n             before) are only ticked afterwards -- you choose which go back`n" } else { "" }) +
         "           - Takes seconds; some changes only show after a restart`n" +
         "           - Removed apps (OneDrive, Xbox etc.) stay removed`n`n" +
@@ -6883,7 +7062,7 @@ $BtnRevertAll.Add_Click({
     $list = (@($cands | Select-Object -First 12 | ForEach-Object { "  - $_" }) -join "`n") + $(if ($cands.Count -gt 12) { "`n  ... and $($cands.Count - 12) more" } else { '' })
     $confirm = [System.Windows.MessageBox]::Show(
         "Quick Registry Reset`n`n" +
-        $(if ($cands.Count) { "These $($cands.Count) tweak(s) GameOptimizerPro applied go back to the Windows default:`n$list`n`n" }
+        $(if ($cands.Count) { "These $($cands.Count) tweak(s) GameOptimizerPro applied go back to the Windows default (or your own earlier value where one was noted):`n$list`n`n" }
           elseif ($oldList.Count) { "GameOptimizerPro has only the record of an older version (1.2.5 or before) for this PC. That record also lists settings that were already on before -- so nothing from it is set back here; the ones still active are ticked afterwards for you to check.`n`n" }
           else { "GameOptimizerPro has no record of tweaks it applied on this PC (the record starts with the first Apply). To set single tweaks back, tick them and use 'Revert selected'.`n`n" }) +
         "Leftovers of tweaks removed in earlier versions are cleaned up as well.`n" +
@@ -6900,8 +7079,8 @@ $BtnRevertAll.Add_Click({
     # No restore point here: reverting removes nothing, and every value it touches is in
     # the registry backup below.
     Set-Status "Backing up registry..."
-    $Script:LastBackupDir = Backup-Registry -Label "PreRevert"
-    Set-Status "Registry backup saved. Starting revert..."
+    if (-not (Confirm-RegistryBackup "PreRevert")) { Set-Status "Stopped -- nothing was changed."; return }
+    Set-Status "Starting revert..."
 
     $done = 0; $failedNames = @()
     foreach ($tweakName in $cands) {
@@ -6939,7 +7118,7 @@ $BtnRevertAll.Add_Click({
 
     [System.Windows.MessageBox]::Show(
         "Quick Registry Reset complete!`n`n" +
-        "$ok of $($cands.Count) tweak(s) set back to the Windows default." +
+        "$ok of $($cands.Count) tweak(s) set back." +
         $(if ($retired) { "`n$retired leftover value(s) of tweaks removed in earlier versions cleaned up." } else { "" }) +
         $(if ($failedNames.Count) { "`n`nFailed (see the log):`n  - " + ($failedNames -join "`n  - ") } else { "" }) +
         $(if ($appRemoved.Count) { "`n`nRemoved apps stay removed: " + ($appRemoved -join ', ') + " -- reinstall them from the Microsoft Store (OneDrive: its installer) or use System Restore." } else { "" }) +
@@ -6963,7 +7142,7 @@ $BtnRevertSel.Add_Click({
     $removals = @($names | Where-Object { $Script:AppRemovals -contains $_ })
     $oneTime  = @($names | Where-Object { $Script:OneTimeNames -contains $_ })
     $r = [System.Windows.MessageBox]::Show(
-        "Set $($names.Count) ticked tweak(s) back to the Windows default?`n`n$list" +
+        "Set $($names.Count) ticked tweak(s) back to the Windows default (or your own earlier value where one was noted)?`n`n$list" +
         $(if ($removals.Count) { "`n`nRemoved apps don't come back this way -- reinstall them from the Microsoft Store (OneDrive: its installer) or use System Restore:`n  - " + ($removals -join "`n  - ") } else { '' }) +
         $(if ($oneTime.Count) { "`n`nOne-time actions (cleanups) have nothing to undo:`n  - " + ($oneTime -join "`n  - ") } else { '' }) +
         "`n`nA registry backup is saved first.",
@@ -6975,7 +7154,7 @@ $BtnRevertSel.Add_Click({
     Set-Busy $true
     try {
         Set-Status "Backing up registry..."
-        $Script:LastBackupDir = Backup-Registry -Label "PreRevertSelected"
+        if (-not (Confirm-RegistryBackup "PreRevertSelected")) { Set-Status "Stopped -- nothing was changed."; return }
         $done = 0; $failed = @()
         foreach ($t in $selected) {
             if (-not $RevertActions.ContainsKey($t.Name)) { continue }
@@ -6990,7 +7169,7 @@ $BtnRevertSel.Add_Click({
         # could not be set back stays recorded, so "Revert all" still knows about it
         $untrack = @($names | Where-Object { $failed -notcontains $_ })
         if ($untrack.Count) { Remove-FromBaseline $untrack }
-        Set-Status "$done of $($names.Count) tweak(s) set back to the Windows default$(if ($failed.Count) { " -- $($failed.Count) failed, see the log" }). Log: $LogFile"
+        Set-Status "$done of $($names.Count) tweak(s) set back$(if ($failed.Count) { " -- $($failed.Count) failed, see the log" }). Log: $LogFile"
         if ($failed.Count) {
             [System.Windows.MessageBox]::Show("These could not be set back (details in the log):`n`n  - " + ($failed -join "`n  - ") + "`n`nLog: $LogFile",
                 "GameOptimizerPro  --  Revert selected", [System.Windows.MessageBoxButton]::OK, [System.Windows.MessageBoxImage]::Warning) | Out-Null
@@ -7979,8 +8158,10 @@ try {
             "GameOptimizerPro -- Tweaks no longer in effect",
             [System.Windows.MessageBoxButton]::YesNo,
             [System.Windows.MessageBoxImage]::Warning)
-        if ($r -eq [System.Windows.MessageBoxResult]::Yes) {
-            Backup-Registry -Label "PreDriftReapply" | Out-Null
+        # (backup not complete and the user stops: nothing changes, the next start asks again)
+        if ($r -eq [System.Windows.MessageBoxResult]::Yes -and -not (Confirm-RegistryBackup "PreDriftReapply")) {
+            Write-Log "Drift re-apply stopped: no complete registry backup"
+        } elseif ($r -eq [System.Windows.MessageBoxResult]::Yes) {
             $reapplied = 0
             foreach ($name in $drifted) {
                 $t = $AllTweaks | Where-Object { $_.Name -eq $name } | Select-Object -First 1

@@ -3,7 +3,7 @@
 # ⚡ GameOptimizerPro
 
 **Windows & gaming optimizer in a single PowerShell script.**<br>
-105 tweaks — every setting can be undone, and you can see which ones are active.
+103 tweaks — every setting can be undone, and you can see which ones are active.
 
 [![Release](https://img.shields.io/github/v/release/FloDePin/GameOptimizerPro?style=flat-square&color=e53935&label=release)](https://github.com/FloDePin/GameOptimizerPro/releases/latest)
 [![Windows 10 | 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=flat-square&logo=windows)](#-requirements)
@@ -40,8 +40,8 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 
 ## ✨ Why GameOptimizerPro
 
-- ↩️ **Every setting can be undone** — each of the 105 tweaks has its own revert back to the Windows default — everything the app applied at once (*Revert all*; settings you made yourself stay) or just the ones you tick (*Revert selected*). Only two kinds are one-way: app removals (they come back through the Microsoft Store or System Restore) and the cleanups (deleted files stay deleted — the question before *Apply* lists them by name).
-- 🟢 **You see what is active** — 95 tweaks have a live status check read straight from Windows (registry, services, power plan), not from a list of what you once clicked.
+- ↩️ **Every setting can be undone** — each of the 103 tweaks has its own revert back to the Windows default, or to your own earlier value where you had set one (page file size, power plan and its times, DNS servers, network adapters) — everything the app applied at once (*Revert all*; settings you made yourself stay) or just the ones you tick (*Revert selected*). Only two kinds are one-way: app removals (they come back through the Microsoft Store or System Restore) and the cleanups (deleted files stay deleted — the question before *Apply* lists them by name).
+- 🟢 **You see what is active** — 93 tweaks have a live status check read straight from Windows (registry, services, power plan), not from a list of what you once clicked.
 - 🔄 **Notices when Windows resets your tweaks** — updates like to switch things back. At start the app compares with your last Apply and offers to re-apply what was reverted.
 - 🛟 **Safety net before every change** — a `.reg` backup of every affected key before every Apply and Revert, plus a System Restore point whenever apps are removed.
 - 🧾 **Honest descriptions** — every tweak says what it does, what it costs and where Windows ignores it (e.g. policies that only work on Enterprise / Education).
@@ -64,7 +64,7 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 
 | Category | Tweaks | Examples |
 |---|:---:|---|
-| 🪟 Windows | 53 | Debloat (Copilot, Recall, OneDrive, suggested apps, tips & ads), telemetry & privacy, the Windows AI switches, Windows Update control, background apps, Ultimate Performance, timer (dynamic tick), quality of life |
+| 🪟 Windows | 51 | Debloat (Copilot, Recall, OneDrive, suggested apps, tips & ads), telemetry & privacy, the Windows AI switches, Windows Update control, background apps, Ultimate Performance, timer (dynamic tick), quality of life |
 | 🎮 Gaming | 7 | Game Mode, MMCSS, CPU priority, fullscreen optimizations, the Windows switch for GPU scheduling (HAGS), shader cache |
 | 🌐 Network | 11 | Nagle, LSO, network throttling, DNS (Cloudflare / Google, IPv4 + IPv6), TCP auto-tuning, Energy-Efficient Ethernet, interrupt moderation, adapter power saving |
 | 💾 RAM & Storage | 14 | Page file, memory compression, TRIM, write cache, hibernation + **Deep Clean** (6 cleanups, each shows the MB it freed) |
@@ -73,15 +73,15 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 | ⚡ Power | 9 | USB / USB 3 / PCIe power saving, disk and system sleep, wake timers, display timeout, CPU min / max state |
 
 <details>
-<summary><b>Show all 105 tweaks</b></summary>
+<summary><b>Show all 103 tweaks</b></summary>
 
-**🪟 Windows (53)**
+**🪟 Windows (51)**
 
 - *Bloatware:* Remove Xbox Apps · Remove Copilot · Remove OneDrive · Remove Windows Recall · Remove Other Bloatware · Stop Auto-Installed Suggested Apps · Disable Tips, Ads & Suggestions · Stop OneDrive Folder Backup · Disable Get Started & Copilot Sign-in Screens
 - *Privacy:* Disable Telemetry & Data Collection · Disable Activity History · Disable Advertising ID · Disable Text & Image Generation (AI) · Disable Click to Do & Settings Agent (AI) · Disable AI in Paint & Notepad · Disable Location Tracking · Block Telemetry Hosts (hosts file) · Disable Scheduled Telemetry Tasks · Disable Input & Speech Data Collection · Disable Remote Assistance
 - *Performance:* Ultimate Performance Plan · Disable Dynamic Tick (bcdedit) · Allow Global Timer Resolution (Windows 11) · Disable Prefetch & Superfetch · Optimize Visual Effects (Performance Mode) · Disable Startup App Delay · Disable Windows Search Indexing · Disable Power Throttling · Disable Bing in Windows Search · Process Count Reduction (Svchost) · Block Background Apps (Policy) · Stop Background Apps (All Editions)
 - *Windows Update:* Exclude Drivers from Windows Update · Hold Feature Updates (Stay on Current Version) · Disable Automatic Windows Updates
-- *CTT Essentials:* Prevent Device Companion Apps · Disable Consumer Features · Disable Windows Platform Binary Table (WPBT) · Disable Store Recommended Search Results · Disable File Explorer Automatic Folder Discovery · Run Disk Cleanup
+- *CTT Essentials:* Disable Consumer Features · Disable Windows Platform Binary Table (WPBT) · Disable File Explorer Automatic Folder Discovery · Run Disk Cleanup
 - *Quality of Life:* Show File Extensions · Show Hidden Files · Disable Reserved Storage · Disable Storage Sense · Num Lock on Startup · Disable Lock Screen · Enable Long Paths
 - *Mouse & UI:* Disable Mouse Acceleration · Disable Sticky Keys · Enable Dark Mode · Disable Transparency Effects · Alt+Tab Without Browser Tabs
 
@@ -131,9 +131,9 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 
 | Preset | Tweaks | For whom |
 |---|:---:|---|
-| 🟢 **Minimal** | 17 | Safe basics: privacy, gaming priority, network latency. No app removal — the ideal first run. |
-| 🟠 **Balanced** | 66 | Minimal + Ultimate Performance, timer and audio tweaks, GPU scheduling (HAGS), light debloat (Copilot, Recall, tips & ads) and the Windows AI and privacy switches. The recommended all-round setup. |
-| 🔴 **Aggressive** | 82 | Balanced plus Xbox and OneDrive removal, no background Store apps, no drivers from Windows Update, no hibernation, no memory compression, the telemetry block in the hosts file. For experienced users. A tweak Microsoft documents as a debugging setting (dynamic tick), *Disable Write-Cache Buffer Flushing* (risk of data loss) and two that Microsoft measured as making things slower or no faster (Prefetch / SysMain off, fullscreen optimizations off) are in no preset. |
+| 🟢 **Minimal** | 16 | Safe basics: privacy, gaming priority, network latency. No app removal — the ideal first run. |
+| 🟠 **Balanced** | 64 | Minimal + Ultimate Performance, timer and audio tweaks, GPU scheduling (HAGS), light debloat (Copilot, Recall, tips & ads) and the Windows AI and privacy switches. The recommended all-round setup. |
+| 🔴 **Aggressive** | 80 | Balanced plus Xbox and OneDrive removal, no background Store apps, no drivers from Windows Update, no hibernation, no memory compression, the telemetry block in the hosts file. For experienced users. A tweak Microsoft documents as a debugging setting (dynamic tick), *Disable Write-Cache Buffer Flushing* (risk of data loss) and two that Microsoft measured as making things slower or no faster (Prefetch / SysMain off, fullscreen optimizations off) are in no preset. |
 
 A preset only ticks the boxes — you review the list and click **Apply selected** yourself. Tweaks that are already active are left as they are. On purpose in no preset: turning off automatic Windows updates or TCP auto-tuning, the scheduled drive optimization, holding feature updates, the DNS providers and a few matters of taste.
 
@@ -148,7 +148,7 @@ A preset only ticks the boxes — you review the list and click **Apply selected
 
 ## 🛡️ Safety
 
-- **Registry backup** before every Apply and Revert — the `.reg` files are kept in `%LOCALAPPDATA%\GameOptimizerPro\RegistryBackups` (the newest 20 of this app, about 3 MB each). Double-clicking one puts the saved values back; `_remove-new-keys.reg` deletes keys that did not exist yet. **A restore point** comes on top whenever an Apply removes apps
+- **Registry backup** before every Apply and Revert — the `.reg` files are kept in `%LOCALAPPDATA%\GameOptimizerPro\RegistryBackups` (the newest 20 of this app, about 3 MB each). Double-clicking one puts the saved values back; `_remove-new-keys.reg` deletes keys that did not exist yet. If the backup can't be saved completely, the app asks before it changes anything. **A restore point** comes on top whenever an Apply removes apps
 - **Removed apps** (OneDrive, Xbox, …) are the one thing a revert can't reinstall — they come back through the Microsoft Store (OneDrive: its installer) or System Restore. If System Protection is off, the app asks before removing anything. Those tweaks are marked *removes app*
 - **SHA256 chain** — `install.ps1` only runs a script whose hash matches [CHECKSUMS.txt](CHECKSUMS.txt), and starts exactly those bytes from a folder only administrators can write to
 - **No background process, no telemetry** — the check for reverted tweaks runs only when you start the app. The one network request: at start, a look at GitHub for a newer release (nothing is sent)
@@ -159,14 +159,13 @@ A preset only ticks the boxes — you review the list and click **Apply selected
 - **Windows 11** or **Windows 10 22H2** (Windows-11-only tweaks are greyed out on Windows 10; policies Windows Home or Pro ignore are greyed out there, marked *Pro and up* / *Enterprise only*)
 - **Windows PowerShell 5.1** — built into Windows (started from PowerShell 7, the app reopens itself there)
 - **Administrator rights** — the installer asks for them
-- GPU tab: **AMD** graphics cards only (all other tweaks work with any card)
 
 ## ❓ FAQ
 
 <details>
 <summary><b>How do I undo everything?</b></summary>
 
-**Backups & Log → Revert all** sets every tweak GameOptimizerPro applied back to the Windows default; settings you made yourself stay. Removed apps come back through the Microsoft Store or the restore point *GameOptimizerPro Backup* (created before app removals) in Windows System Restore.
+**Backups & Log → Revert all** sets every tweak GameOptimizerPro applied back to the Windows default (or to your own earlier value where it noted one); settings you made yourself stay. Removed apps come back through the Microsoft Store or the restore point *GameOptimizerPro Backup* (created before app removals) in Windows System Restore.
 </details>
 
 <details>
