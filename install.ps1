@@ -7,11 +7,11 @@ $dest = "$env:TEMP\GameOptimizerPro.ps1"
 # integrity check against corruption/tampering in transit -- it does not
 # replace reading the source, but lets users verify what they're about
 # to run with Admin rights without having to read the whole script by hand.
-$ExpectedHash = "6CD6A178A2F1950023B0031390B9732CA555C7C9FAFCFC7A1955E5721F6A75F2"
+$ExpectedHash = "27F097590F808DA9F41970EA8DCC1CE7BC40328F5A816E0019561ECE19652E80"
 
 # Keep this in sync with $Script:AppVersion in GameOptimizerPro.ps1. It also picks the
 # release tag the script is downloaded from (see below); integrity is $ExpectedHash.
-$ScriptVersion = "1.3.4"
+$ScriptVersion = "1.3.5"
 
 Write-Host ""
 Write-Host "  GameOptimizerPro v$ScriptVersion Installer" -ForegroundColor Red
@@ -79,10 +79,11 @@ try {
     $got = [BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', ''
     if ($got -ne '__HASH__') { throw "the downloaded file changed after the check (SHA256 $got)" }
     $root = Join-Path $env:SystemRoot 'Temp'
-    # Old folders of this loader only: owned by the administrators (or SYSTEM / this account) and no
-    # junction. Every user may create folders in Windows\Temp -- one named like ours could otherwise
-    # make this elevated delete run through a link the user controls.
-    $mine = @('S-1-5-32-544', 'S-1-5-18', [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
+    # Old folders of this loader only: owned by the administrators (an elevated process creates them
+    # that way) or SYSTEM, and no junction. Every user may create folders in Windows\Temp -- one named
+    # like ours could otherwise make this elevated delete run through a link the user controls. Not by
+    # account name: a program running without admin rights under the same account could do that too.
+    $mine = @('S-1-5-32-544', 'S-1-5-18')
     Get-ChildItem -LiteralPath $root -Directory -Filter 'GameOptimizerPro-*' -ErrorAction SilentlyContinue |
         Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $mine -contains "$(try { (Get-Acl -LiteralPath $_.FullName -ErrorAction Stop).GetOwner([Security.Principal.SecurityIdentifier]).Value } catch { '' })" } |
         Remove-Item -Recurse -Force -ErrorAction SilentlyContinue

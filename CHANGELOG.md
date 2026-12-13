@@ -6,6 +6,29 @@ All notable changes to GameOptimizerPro (the PowerShell edition), newest first. 
 
 ---
 
+## [1.3.5] — 2026-12-13
+
+*Revert* now also brings back services, tasks, the location setting and boot values exactly as they were. No new tweaks, nothing removed: 103 tweaks, presets 16 / 64 / 80.
+
+- **What was off before stays off** — if you had already switched something off yourself, *Revert* could switch it on again. The app now notes the state before it changes anything, for these tweaks: *Disable Telemetry & Data Collection* (services and the level chosen in the Settings app), *Disable Scheduled Telemetry Tasks*, *Disable Location Tracking*, *Disable Prefetch & Superfetch* and *Disable Windows Search Indexing*. Tweaks you applied with an older version have no such note and go back to the Windows default as before.
+- **Boot values set by hand come back** — *Disable Dynamic Tick (bcdedit)* used to remove all three timer values on *Revert*, even ones you had set yourself.
+- **Safer cleanups on older Windows versions** — before the app cleans a folder every user may write to (`Windows\Temp`, the shared error reports), it switches on a Windows protection against redirected folders. Where Windows doesn't have that protection, these folders are now left alone. Your own temp folder is still cleaned.
+- **Installer** — it only clears its own old folders in `Windows\Temp` if an administrator process made them.
+
+<details>
+<summary><b>Development log — 1.3.5</b></summary>
+
+- **States before** — one text value per tweak in `HKLM\SOFTWARE\GameOptimizerPro` (start type and whether the service was running, task on or off, registry value, boot value), written before the change. The first note wins, and if it can't be written the tweak stops without changing anything. A tweak that is in the app's record without a note was applied by 1.3.4 or older: what it had switched off is not mistaken for the user's own setting.
+- **Telemetry tasks** — *PcaPatchDbTask* and *StartupAppTask*, which only 1.2.6 – 1.3 switched off, are now switched on by *Revert* only where such a version may have done it.
+- **Boot values** — if `bcdedit` can't read the boot settings, the tweak stops before it changes anything; a refused *Revert* is reported and keeps the note.
+- **Cleanups** — `%TEMP%` given as a short 8.3 path is recognised as the user's own folder. `SoftwareDistribution`, `Logs`, `Minidump` and `Prefetch` can only be written to by administrators and are cleaned as before.
+- **Installer** — the old folders are recognised by their owner (Administrators or SYSTEM), no longer by the account name: a program without admin rights under the same account could have made one, too.
+- **Tests** — 9 new scenarios on both test PCs (off before, stock, applied by 1.3.4, refused notes, no RedirectionGuard) and a unit test for the installer's clean-up. The real system unchanged.
+
+</details>
+
+---
+
 ## [1.3.4] — 2026-12-13
 
 Fixes from a fifth audit: *Revert* brings back your own values, and two tweaks that no longer do anything are gone. 103 tweaks, presets 16 / 64 / 80.

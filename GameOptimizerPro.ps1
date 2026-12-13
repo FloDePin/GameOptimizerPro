@@ -9,7 +9,7 @@
 .AUTHOR
     FloDePin
 .VERSION
-    1.3.4
+    1.3.5
 #>
 
 $ErrorActionPreference = "Continue"
@@ -26,7 +26,7 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
 # startup/close log lines all derive from this, so a version bump only needs
 # to change this ONE value (keep it in sync with the .VERSION block above).
 # -----------------------------------------
-$Script:AppVersion = "1.3.4"
+$Script:AppVersion = "1.3.5"
 
 # --- STARTUP LOG (mehrere Orte) ---
 $logPaths = @(
@@ -799,9 +799,18 @@ function Get-PathItemsSize {
 # 1.2.10: outside the user's own profile (Windows\Temp, the error-report queues) RedirectionGuard
 # goes on first -- a link found while listing is skipped, but between listing and deleting a
 # standard user could still swap a folder of their own there for a junction (see Enable-RedirectionGuard).
+# 1.3.5: where Windows can't switch it on, those shared folders are left alone.
 # Large folders: the window keeps answering (the dispatcher runs every few hundred items).
 function Remove-ItemsNoFollow([string]$Path, [string]$Skip = '') {
-    if (-not $env:USERPROFILE -or -not $Path.StartsWith($env:USERPROFILE.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { $null = Enable-RedirectionGuard }
+    $in = { param($d) $d -and $Path.StartsWith($d.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) }
+    if (-not (& $in $env:USERPROFILE) -and -not (Enable-RedirectionGuard)) {
+        # 1.3.5: without that protection a folder others may write to is not cleaned at all. These
+        # four are Windows' own, only administrators can put anything there.
+        if (-not @('SoftwareDistribution', 'Logs', 'Minidump', 'Prefetch' | Where-Object { & $in "$env:SystemRoot\$_" }).Count) {
+            Write-Log "Not cleaned: $Path (Windows has no protection against redirected folders here, see above)"
+            return
+        }
+    }
     $files = New-Object System.Collections.Generic.List[object]
     $dirs  = New-Object System.Collections.Generic.List[object]
     $keep  = @{}   # folders that (somewhere below) hold a link or a skipped item
@@ -838,7 +847,7 @@ function Remove-ItemsNoFollow([string]$Path, [string]$Skip = '') {
 # delete of the listed file hits the file of the same name there. Switched on once, before the
 # first such cleanup; Windows can't switch it off again, so it stays on until the app closes
 # (junctions an administrator or Windows made still work). Where Windows doesn't have it: logged,
-# the cleanups still skip the links they find.
+# and the cleanups leave the shared folders alone (see Remove-ItemsNoFollow).
 $Script:RedirectionGuard = $null
 function Enable-RedirectionGuard {
     if ($null -ne $Script:RedirectionGuard) { return $Script:RedirectionGuard }
@@ -851,7 +860,7 @@ function Enable-RedirectionGuard {
         if ([GOP.Mitigation]::SetProcessMitigationPolicy(16, [ref]$flags, [IntPtr]4)) {
             $Script:RedirectionGuard = $true
             Write-Log "RedirectionGuard on: junctions made by non-admin accounts are no longer followed (cleanup outside the user profile)"
-        } else { Write-Log "RedirectionGuard is not available on this Windows (error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())) -- the cleanups still skip the links they find" }
+        } else { Write-Log "RedirectionGuard is not available on this Windows (error $([Runtime.InteropServices.Marshal]::GetLastWin32Error())) -- folders every user may write to are not cleaned" }
     } catch { Write-Log "RedirectionGuard could not be switched on: $_" }
     $Script:RedirectionGuard
 }
@@ -1163,7 +1172,7 @@ function Confirm-RegistryBackup([string]$Label) {
 # OWN VALUES (1.3.4)
 # What a setting held before a tweak changed it -- for the settings where "back to the Windows
 # default" would lose something the user or a driver had set: page file, power plan, power values,
-# network adapters. One REG_SZ per record in the app's own key (only administrators can write
+# network adapters, services, telemetry tasks, boot values. One REG_SZ per record in the app's own key (only administrators can write
 # there): "key=value;key=value". The first value wins: applying again never overwrites it.
 # Reading keeps only entries whose value has the expected form; an empty record is deleted.
 # -----------------------------------------
@@ -1189,6 +1198,55 @@ function Save-OwnValues([string]$Name, $Map) {
 # The page file setting before "Optimize PageFile": one entry per drive as Windows keeps it, "C:\pagefile.sys
 # 16384 16384" (no or zero sizes = Windows manages the size on that drive), or "none" = switched off
 function Read-PagefileBefore { Read-OwnValues "PagefileBefore" '-|[A-Za-z]:\\pagefile\.sys(?: \d+ \d+)?' }
+
+# 1.3.5: the same for services, scheduled tasks, boot values and the registry values that go with them.
+# A state is one word: auto / manual / disabled ("+" = it was running), on / keep (a task), yes / no
+# (boot), a registry value as text, "-" = not set.
+function Read-StateBefore([string]$Name) { Read-OwnValues $Name '-|\w+\+?' }
+# $Now = the states right now, $Target = what the tweak sets. The first note of an item stays. A tweak
+# that is in this app's record but has no note was applied by 1.3.4 or older: a state equal to the
+# target is then this app's work, not the user's -- not noted, the revert takes the Windows default.
+function Save-StateBefore([string]$Name, [string]$Tweak, $Now, $Target) {
+    $own = Read-StateBefore $Name; $known = $own.Count
+    $b = Read-Baseline
+    $ours = (@($b.Names) + @($b.Legacy)) -contains $Tweak
+    foreach ($k in @($Now.Keys)) {
+        if ($own.ContainsKey($k) -or ($ours -and $Now[$k] -eq $Target[$k])) { continue }
+        $own[$k] = $Now[$k]
+    }
+    if ($own.Count -ne $known) { Save-OwnValues $Name $own }
+}
+function Get-ServiceStates([string[]]$Names) {
+    $m = @{}
+    foreach ($n in $Names) {
+        $s = Get-Service $n -ErrorAction SilentlyContinue
+        if (-not $s) { continue }
+        $m[$n] = if ("$($s.StartType)" -eq 'Disabled') { 'disabled' } else { $(if ("$($s.StartType)" -eq 'Manual') { 'manual' } else { 'auto' }) + $(if ("$($s.Status)" -eq 'Running') { '+' } else { '' }) }
+    }
+    $m
+}
+# Start type FIRST: Start-Service on a still disabled service fails silently, and the service would stay
+# off until the next restart. "Automatic (delayed)" survives: Windows keeps that flag while it is disabled.
+function Restore-ServiceState([string]$Name, [string]$State) {
+    if ($State -eq 'disabled') { Write-Log "Revert: $Name was switched off before the tweak and stays off"; return }
+    Set-Service $Name -StartupType $(if ($State -like 'auto*') { 'Automatic' } else { 'Manual' }) -ErrorAction SilentlyContinue
+    if ($State -like 'auto*' -or $State -like '*+') { Start-Service $Name -ErrorAction SilentlyContinue }
+}
+function Get-RegState([string]$Path, [string]$Name) { $v = Get-RegVal $Path $Name; if ($null -eq $v) { '-' } else { "$v" } }
+function Restore-RegState([string]$Key, [string]$Name, [string]$Type, [string]$State) {
+    if ($State -eq '-') { reg delete $Key /v $Name /f 2>$null | Out-Null } else { reg add $Key /v $Name /t $Type /d $State /f | Out-Null }
+}
+# The three boot values of "Disable Dynamic Tick". bcdedit prints names and Yes / No in English on every
+# Windows; a refusal is text too, only the exit code tells.
+function Get-BootStates {
+    $b = bcdedit /enum "{current}" 2>$null
+    if ($LASTEXITCODE -ne 0 -or -not $b) { throw "bcdedit can't read the boot settings, so nothing was changed" }
+    $m = @{}
+    foreach ($o in 'useplatformclock', 'useplatformtick', 'disabledynamictick') {
+        $m[$o] = if ($b -match "^$o\s+Yes") { 'yes' } elseif ($b -match "^$o\s+No") { 'no' } else { '-' }
+    }
+    $m
+}
 
 # -----------------------------------------
 # POWER PLAN HELPER
@@ -1484,6 +1542,11 @@ $AllTweaks = @(
         Category = "Windows"
         Group    = "Privacy"
         Action   = {
+            # "settings" = where Windows keeps the choice made under Settings > Diagnostics & feedback
+            $now = Get-ServiceStates 'DiagTrack', 'dmwappushservice'
+            $now['policy']   = Get-RegState "HKLM:\SOFTWARE\Policies\Microsoft\Windows\DataCollection" "AllowTelemetry"
+            $now['settings'] = Get-RegState "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection" "AllowTelemetry"
+            Save-StateBefore "TelemetryBefore" "Disable Telemetry & Data Collection" $now @{ DiagTrack = 'disabled'; dmwappushservice = 'disabled'; policy = '0'; settings = '0' }
             Stop-Service DiagTrack -Force -ErrorAction SilentlyContinue
             Set-Service DiagTrack -StartupType Disabled -ErrorAction SilentlyContinue
             Stop-Service dmwappushservice -Force -ErrorAction SilentlyContinue
@@ -1556,10 +1619,13 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Disable Location Tracking"
-        Desc     = "Deaktiviert den Windows Standortdienst systemweit. Apps können deinen Standort nicht mehr abfragen - gut für Datenschutz und leicht besser für Performance."
+        Desc     = "Deaktiviert den Windows Standortdienst systemweit. Apps können deinen Standort nicht mehr abfragen - gut für Datenschutz und leicht besser für Performance. War der Standort vorher schon gesperrt, bleibt er es auch nach einem Revert."
         Category = "Windows"
         Group    = "Privacy"
         Action   = {
+            $now = Get-ServiceStates 'lfsvc'
+            $now['access'] = Get-RegState "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location" "Value"
+            Save-StateBefore "LocationBefore" "Disable Location Tracking" $now @{ lfsvc = 'disabled'; access = 'Deny' }
             reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location" /v Value /t REG_SZ /d Deny /f | Out-Null
             Stop-Service lfsvc -Force -ErrorAction SilentlyContinue
             Set-Service lfsvc -StartupType Disabled -ErrorAction SilentlyContinue
@@ -1607,8 +1673,17 @@ $AllTweaks = @(
         Category = "Windows"
         Group    = "Privacy"
         Action   = {
+            # on = the tweak switches it off now; keep = it was off before, or is one this version
+            # leaves alone (see Get-TelemetryTasks) -- the revert doesn't touch those
+            $now = @{}; $target = @{}; $tasks = @(Get-TelemetryTasks)
+            foreach ($task in (Get-TelemetryTasks -WithRetired)) {
+                $i = $task.LastIndexOf('\'); $n = $task.Substring($i + 1)
+                $st = Get-TaskState $task.Substring(0, $i) $n
+                if ($st) { $now[$n] = if ($st -ne 'Disabled' -and $tasks -contains $task) { 'on' } else { 'keep' }; $target[$n] = 'keep' }
+            }
+            Save-StateBefore "TasksBefore" "Disable Scheduled Telemetry Tasks" $now $target
             # Tasks this Windows doesn't have are skipped (schtasks only returns an error code)
-            foreach ($task in (Get-TelemetryTasks)) { schtasks /Change /TN $task /Disable 2>$null | Out-Null }
+            foreach ($task in $tasks) { schtasks /Change /TN $task /Disable 2>$null | Out-Null }
             Write-Log "Telemetry tasks disabled"
         }
     },
@@ -1695,6 +1770,7 @@ $AllTweaks = @(
         Category = "Windows"
         Group    = "Performance"
         Action   = {
+            Save-StateBefore "BootBefore" "Disable Dynamic Tick (bcdedit)" (Get-BootStates) @{ useplatformclock = '-'; useplatformtick = 'yes'; disabledynamictick = 'yes' }
             bcdedit /deletevalue useplatformclock 2>$null | Out-Null
             # bcdedit is an .exe: a refusal (Secure Boot / BitLocker policy) is only an exit
             # code, never an exception -- check it, so the Apply reports it as failed.
@@ -1721,6 +1797,9 @@ $AllTweaks = @(
         Category = "Windows"
         Group    = "Performance"
         Action   = {
+            $now = Get-ServiceStates 'SysMain'
+            foreach ($v in 'EnablePrefetcher', 'EnableSuperfetch') { $now[$v] = Get-RegState "HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters" $v }
+            Save-StateBefore "PrefetchBefore" "Disable Prefetch & Superfetch" $now @{ SysMain = 'disabled'; EnablePrefetcher = '0'; EnableSuperfetch = '0' }
             Stop-Service SysMain -Force -ErrorAction SilentlyContinue
             Set-Service SysMain -StartupType Disabled -ErrorAction SilentlyContinue
             reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters" /v EnablePrefetcher /t REG_DWORD /d 0 /f | Out-Null
@@ -1763,6 +1842,7 @@ $AllTweaks = @(
         Category = "Windows"
         Group    = "Performance"
         Action   = {
+            Save-StateBefore "SearchBefore" "Disable Windows Search Indexing" (Get-ServiceStates 'WSearch') @{ WSearch = 'disabled' }
             Stop-Service WSearch -Force -ErrorAction SilentlyContinue
             Set-Service WSearch -StartupType Disabled -ErrorAction SilentlyContinue
             Write-Log "Windows Search Indexing disabled"
@@ -2444,13 +2524,15 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Clean Temp Files"
-        Desc     = "Löscht die Dateien in %TEMP% und Windows\Temp und gibt Speicherplatz frei. Dateien, die gerade in Benutzung sind, bleiben liegen - laufende Programme merken nichts. Verknüpfte Ordner (Junctions, symbolische Links) werden übersprungen, nie das, worauf sie zeigen. Prefetch-Daten löscht 'Clean Prefetch Data'."
+        Desc     = "Löscht die Dateien in %TEMP% und Windows\Temp und gibt Speicherplatz frei. Dateien, die gerade in Benutzung sind, bleiben liegen - laufende Programme merken nichts. Verknüpfte Ordner (Junctions, symbolische Links) werden übersprungen, nie das, worauf sie zeigen. Kann Windows den Schutz vor umgeleiteten Ordnern nicht einschalten (ältere Versionen), bleibt Windows\Temp unangetastet. Prefetch-Daten löscht 'Clean Prefetch Data'."
         Category = "RAM & Storage"
         Group    = "Maintenance"
         Action   = {
             # 1.2.8: Prefetch is no longer emptied here ("Clean Prefetch Data" does that, and the
             # first starts after it are slower, not faster)
-            foreach ($path in @($env:TEMP, "$env:SystemRoot\Temp")) {
+            # GetFullPath: %TEMP% can be a short name (C:\Users\JOHNDO~1\...), which would not count
+            # as the user's own folder in Remove-ItemsNoFollow
+            foreach ($path in @([IO.Path]::GetFullPath($env:TEMP), "$env:SystemRoot\Temp")) {
                 if (Test-Path $path) {
                     # Skip GameOptimizerPro's own files (this session's log, the startup log,
                     # the downloaded script, the installer's folder in Windows\Temp) -- deleting
@@ -2523,7 +2605,7 @@ $AllTweaks = @(
     },
     [PSCustomObject]@{
         Name     = "Clean System Logs & Crash Dumps"
-        Desc     = "Löscht Windows-Temp, CBS-Logs, Crash-Dumps und Fehlerbericht-Dateien. Rein diagnostische Dateien -- gefahrlos zu entfernen, gibt oft spürbar Platz frei."
+        Desc     = "Löscht Windows-Temp, CBS-Logs, Crash-Dumps und Fehlerbericht-Dateien. Rein diagnostische Dateien -- gefahrlos zu entfernen, gibt oft spürbar Platz frei. Kann Windows den Schutz vor umgeleiteten Ordnern nicht einschalten (ältere Versionen), bleiben Windows-Temp und die gemeinsamen Fehlerberichte stehen."
         Category = "RAM & Storage"
         Group    = "Deep Clean"
         Action   = {
@@ -2939,15 +3021,16 @@ $RevertActions = @{
     }
 
     "Disable Telemetry & Data Collection" = {
-        # Start type FIRST: Start-Service on a still-Disabled service fails silently, so
-        # the old order left telemetry stopped until the next reboot. Defaults:
-        # DiagTrack = Automatic, dmwappushservice = Manual (trigger-started by Windows).
-        Set-Service DiagTrack -StartupType Automatic -ErrorAction SilentlyContinue
-        Start-Service DiagTrack -ErrorAction SilentlyContinue
-        Set-Service dmwappushservice -StartupType Manual -ErrorAction SilentlyContinue
-        reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection" /v AllowTelemetry /f 2>$null
-        reg delete "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection" /v AllowTelemetry /f 2>$null
-        Write-Log "Revert: Telemetry services re-enabled"
+        # What was set before the Apply; without a note the Windows defaults: DiagTrack = Automatic,
+        # dmwappushservice = Manual (trigger-started by Windows), no AllowTelemetry values.
+        $old = @{ DiagTrack = 'auto+'; dmwappushservice = 'manual'; policy = '-'; settings = '-' }
+        $own = Read-StateBefore "TelemetryBefore"; foreach ($k in @($own.Keys)) { $old[$k] = $own[$k] }
+        Restore-ServiceState 'DiagTrack' $old['DiagTrack']
+        Restore-ServiceState 'dmwappushservice' $old['dmwappushservice']
+        Restore-RegState "HKLM\SOFTWARE\Policies\Microsoft\Windows\DataCollection" "AllowTelemetry" "REG_DWORD" $old['policy']
+        Restore-RegState "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\DataCollection" "AllowTelemetry" "REG_DWORD" $old['settings']
+        Save-OwnValues "TelemetryBefore" @{}
+        Write-Log "Revert: Telemetry services and diagnostic data level back to $(if ($own.Count) { 'what was set before' } else { 'the Windows default' })"
     }
     "Disable Activity History" = {
         reg delete "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v EnableActivityFeed /f 2>$null
@@ -2978,10 +3061,13 @@ $RevertActions = @{
         Write-Log "Revert: Paint + Notepad AI policies removed (Windows default)"
     }
     "Disable Location Tracking" = {
-        reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location" /v Value /t REG_SZ /d Allow /f | Out-Null
-        Set-Service lfsvc -StartupType Manual -ErrorAction SilentlyContinue
-        Start-Service lfsvc -ErrorAction SilentlyContinue
-        Write-Log "Revert: Location tracking re-enabled"
+        # Location that was off before the Apply stays off (until 1.3.4 the revert always allowed it)
+        $old = @{ lfsvc = 'manual+'; access = 'Allow' }
+        $own = Read-StateBefore "LocationBefore"; foreach ($k in @($own.Keys)) { $old[$k] = $own[$k] }
+        Restore-RegState "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\location" "Value" "REG_SZ" $old['access']
+        Restore-ServiceState 'lfsvc' $old['lfsvc']
+        Save-OwnValues "LocationBefore" @{}
+        Write-Log "Revert: Location back to $(if ($own.Count) { "what was set before ($($old['access']))" } else { 'the Windows default (allowed)' })"
     }
     "Block Telemetry Hosts (hosts file)" = {
         $hostsFile = "$env:SystemRoot\System32\drivers\etc\hosts"
@@ -3005,8 +3091,13 @@ $RevertActions = @{
         Write-Log "Revert: Telemetry host entries removed from hosts file ($($lines.Count - $clean.Count) lines)"
     }
     "Disable Scheduled Telemetry Tasks" = {
-        foreach ($task in (Get-TelemetryTasks -WithRetired)) { schtasks /Change /TN $task /Enable 2>$null | Out-Null }
-        Write-Log "Revert: Telemetry scheduled tasks re-enabled"
+        $own = Read-StateBefore "TasksBefore"; $kept = 0
+        foreach ($task in (Get-TelemetryTasks -WithRetired)) {
+            if ($own[(Split-Path $task -Leaf)] -eq 'keep') { $kept++; continue }
+            schtasks /Change /TN $task /Enable 2>$null | Out-Null
+        }
+        Save-OwnValues "TasksBefore" @{}
+        Write-Log "Revert: Telemetry scheduled tasks re-enabled$(if ($kept) { " ($kept left as they were before)" })"
     }
     "Disable Input & Speech Data Collection" = {
         reg delete "HKCU\Software\Microsoft\Speech_OneCore\Settings\OnlineSpeechPrivacy" /v HasAccepted /f 2>$null
@@ -3070,25 +3161,32 @@ $RevertActions = @{
         Save-OwnValues "PlanBefore" @{}
     }
     "Disable Dynamic Tick (bcdedit)" = {
-        # Remove all three BCD entries instead of forcing useplatformclock=true.
-        # The Windows default is that NONE of them are set (the kernel picks the
-        # timer source itself); explicitly forcing the platform clock on is a
-        # known DPC-latency regression, i.e. worse than the untweaked state.
-        bcdedit /deletevalue useplatformclock 2>$null | Out-Null
-        bcdedit /deletevalue useplatformtick 2>$null | Out-Null
-        bcdedit /deletevalue disabledynamictick 2>$null | Out-Null
-        Write-Log "Revert: HPET/timer BCD entries removed (Windows default restored)"
+        # Values that were set by hand before the Apply come back (1.3.5). Everything else is removed:
+        # the Windows default is that NONE of the three is set (the kernel picks the timer source
+        # itself); forcing the platform clock on unasked is a known DPC-latency regression.
+        $own = Read-StateBefore "BootBefore"; $back = @()
+        foreach ($opt in 'useplatformclock', 'useplatformtick', 'disabledynamictick') {
+            if ($own[$opt] -eq 'yes' -or $own[$opt] -eq 'no') {
+                $out = bcdedit /set $opt $own[$opt] 2>&1
+                if ($LASTEXITCODE -ne 0) { throw "bcdedit /set $opt failed: $(($out | Out-String).Trim())" }
+                $back += "$opt $($own[$opt])"
+            } else { bcdedit /deletevalue $opt 2>$null | Out-Null }
+        }
+        Save-OwnValues "BootBefore" @{}
+        Write-Log "Revert: HPET/timer BCD entries $(if ($back.Count) { "back to what was set before ($($back -join ', '))" } else { 'removed (Windows default restored)' })"
     }
     "Allow Global Timer Resolution (Windows 11)" = {
         reg delete "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\kernel" /v GlobalTimerResolutionRequests /f 2>$null
         Write-Log "Revert: Timer resolution key removed (Windows default restored)"
     }
     "Disable Prefetch & Superfetch" = {
-        Set-Service SysMain -StartupType Automatic -ErrorAction SilentlyContinue
-        Start-Service SysMain -ErrorAction SilentlyContinue
-        reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters" /v EnablePrefetcher /t REG_DWORD /d 3 /f | Out-Null
-        reg add "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters" /v EnableSuperfetch /t REG_DWORD /d 3 /f | Out-Null
-        Write-Log "Revert: SysMain + Prefetch re-enabled"
+        $old = @{ SysMain = 'auto+'; EnablePrefetcher = '3'; EnableSuperfetch = '3' }
+        $own = Read-StateBefore "PrefetchBefore"; foreach ($k in @($own.Keys)) { $old[$k] = $own[$k] }
+        Restore-ServiceState 'SysMain' $old['SysMain']
+        Restore-RegState "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters" "EnablePrefetcher" "REG_DWORD" $old['EnablePrefetcher']
+        Restore-RegState "HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Memory Management\PrefetchParameters" "EnableSuperfetch" "REG_DWORD" $old['EnableSuperfetch']
+        Save-OwnValues "PrefetchBefore" @{}
+        Write-Log "Revert: SysMain + Prefetch back to $(if ($own.Count) { 'what was set before' } else { 'the Windows default' })"
     }
     "Optimize Visual Effects (Performance Mode)" = {
         reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\VisualEffects" /v VisualFXSetting /t REG_DWORD /d 0 /f | Out-Null
@@ -3103,8 +3201,9 @@ $RevertActions = @{
         Write-Log "Revert: Visual effects set back to Windows default (takes full effect after signing out and in)"
     }
     "Disable Windows Search Indexing" = {
-        Set-Service WSearch -StartupType Automatic -ErrorAction SilentlyContinue
-        Start-Service WSearch -ErrorAction SilentlyContinue
+        $own = Read-StateBefore "SearchBefore"
+        Restore-ServiceState 'WSearch' $(if ($own['WSearch']) { $own['WSearch'] } else { 'auto+' })
+        Save-OwnValues "SearchBefore" @{}
         Write-Log "Revert: Windows Search Indexing re-enabled"
     }
 
@@ -3959,7 +4058,7 @@ $TweakDescEN = @{
     "Disable Text & Image Generation (AI)"        = "Disables device-wide Text and Image Generation (on-device generative AI) for all apps via policy (Force Deny). Affects only local on-device AI, not cloud AI services."
     "Disable Click to Do & Settings Agent (AI)"   = "Turns off 'Click to Do' (AI that takes a screenshot on demand and analyzes what's on screen) and the AI agent in the Settings search (new in 26H2). Official Microsoft policies. Both only run on Copilot+ PCs with an NPU -- harmless on other PCs. Note: Click to Do is turned off on every edition; according to Microsoft, Windows only honours the Settings-agent policy on Enterprise/Education - on Home/Pro the agent stays on."
     "Disable AI in Paint & Notepad"               = "Disables the AI features in Paint (Cocreator, Image Creator, Generative Fill) and in Notepad (Copilot rewrite/summarize) via Microsoft's official policies. Both apps keep working normally."
-    "Disable Location Tracking"                   = "Disables the Windows location service system-wide. Apps can no longer request your location."
+    "Disable Location Tracking"                   = "Disables the Windows location service system-wide. Apps can no longer request your location. If location was already off before, it stays off after a revert."
     "Block Telemetry Hosts (hosts file)"          = "Adds Microsoft telemetry servers to the Windows hosts file, blocking them even if telemetry services are still running. Note: Microsoft Defender reports such entries as 'HostsFileHijack' and may remove them again - the status shows it if that happens."
     "Disable Scheduled Telemetry Tasks" = "Disables the scheduled Windows tasks that collect and send telemetry and usage data: the compatibility appraiser and the inventory of installed programs (MareBackup), the Customer Experience Improvement Program (CEIP), disk diagnostics, feedback prompts, the upload of collected error reports and the power efficiency analysis. Tasks this Windows doesn't have are skipped. A big Windows update can switch single ones back on -- the drift check reports it."
     "Disable Input & Speech Data Collection" = "Turns off data collection for input and speech, as under Settings > Privacy: online speech recognition, inking & typing personalization (Windows no longer learns from your typing, handwriting and contacts), 'improve inking and typing', tailored experiences with diagnostic data and feedback prompts (frequency 'Never', from Pro also by policy). Websites can no longer read your language list, and Windows stops tracking which apps you start -- so 'Most used' in Start stays empty. Dictation with Win+H can be limited without online speech recognition. Works on every edition."
@@ -4001,13 +4100,13 @@ $TweakDescEN = @{
     "Disable Scheduled Defragmentation"           = "Turns off the weekly 'Optimize drives' task. On hard disks (HDD) that is defragmentation, on SSDs only a 'retrim' that tells the SSD which blocks are free -- Windows does not defragment SSDs. Only useful if you want to start the optimization yourself (Optimize drives > Optimize); not recommended for SSDs. In no preset."
     "Disable Write-Cache Buffer Flushing"         = "Disables forced write-cache buffer flushing for SSDs. Noticeably improves write speed (same as the checkbox in Device Manager). WARNING: on a power cut or a hard reset (holding the power button after a freeze) data still in the drive's cache is lost and the file system can be damaged -- Windows itself warns about this in Device Manager. Practically no gain for gaming. Only with a UPS; in no preset, and the Apply asks once more."
     "Disable Hibernation"                         = "Disables hibernate and deletes hiberfil.sys. Frees several GB of disk space (about 40 % of your RAM). Fast Startup goes off too -- it needs hibernation; Windows then shuts down completely and starts a few seconds slower. Recommended for desktop PCs."
-    "Clean Temp Files"                            = "Deletes the files in %TEMP% and Windows\Temp to free disk space. Files that are in use stay -- running programs don't notice. Linked folders (junctions, symbolic links) are skipped, never what they point to. Prefetch data is cleaned by 'Clean Prefetch Data'."
+    "Clean Temp Files"                            = "Deletes the files in %TEMP% and Windows\Temp to free disk space. Files that are in use stay -- running programs don't notice. Linked folders (junctions, symbolic links) are skipped, never what they point to. Where Windows can't switch on its protection against redirected folders (older versions), Windows\Temp is left alone. Prefetch data is cleaned by 'Clean Prefetch Data'."
     "Clean Browser Caches"                        = "Clears the caches of Chrome, Edge and Firefox (cache only -- no passwords/history/bookmarks). Often frees several hundred MB. Browsers should be closed."
     "Clean Windows Update Cache"                   = "Deletes the downloaded Windows Update cache (SoftwareDistribution\Download). Safe -- Windows re-downloads as needed. The update service is briefly stopped and restarted."
     "Clean Thumbnail Cache"                        = "Deletes the Explorer thumbnail database. Windows rebuilds it on demand. Fixes broken/outdated thumbnails and frees space."
     "Empty Recycle Bin"                           = "Permanently empties the Recycle Bin on all drives. Warning: deleted files can no longer be recovered afterwards."
     "Clean Prefetch Data"                         = "Deletes the Prefetch files (.pf). Windows rebuilds them on the next boot. Can help with stale entries -- the first boot afterwards is marginally slower."
-    "Clean System Logs & Crash Dumps"             = "Deletes Windows temp, CBS logs, crash dumps and error-report files. Purely diagnostic data -- safe to remove, often frees noticeable space."
+    "Clean System Logs & Crash Dumps"             = "Deletes Windows temp, CBS logs, crash dumps and error-report files. Purely diagnostic data -- safe to remove, often frees noticeable space. Where Windows can't switch on its protection against redirected folders (older versions), Windows temp and the shared error reports stay."
     "Restore Classic Right-Click Menu"            = "WIN11: Restores the Windows 10 classic right-click menu. No more 'Show more options' click needed to access common options."
     "Left-Align Taskbar"                          = "WIN11: Moves taskbar icons to the left like Windows 10. Windows 11 centers icons by default. Takes effect after Explorer restart."
     "Disable Widgets"                             = "WIN11: Disables the Widgets panel (Weather, News, Stocks). Widgets run as an MSN browser process in the background consuming RAM. Pro and up: Windows Home doesn't read the policy according to Microsoft, and since 24H2 Windows blocks programs from flipping the taskbar switch -- so it is greyed out on Home (there: right-click the taskbar > Taskbar settings > Widgets)."
