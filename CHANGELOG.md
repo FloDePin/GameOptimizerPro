@@ -6,6 +6,25 @@ All notable changes to GameOptimizerPro (the PowerShell edition), newest first. 
 
 ---
 
+## [1.3.6] — 2026-12-17
+
+The dashboard now shows, with an NVIDIA graphics card, whether G-Sync, V-Sync and the frame rate limit in the driver fit the main monitor. Shown only: no button, no tweak, nothing is written. No new tweaks, nothing removed: 103 tweaks, presets 16 / 64 / 80.
+
+- **G-Sync row on the dashboard** — with G-Sync the measured setup is V-Sync *On* in the driver (off in the game) and a limit at least 3 FPS below the refresh rate (165 Hz → 162 FPS at most). The row says if it fits, what doesn't and which value fits, or that the monitor can do G-Sync but it is off. A lower limit is your choice; games with Reflex limit themselves. It gives no extra FPS — a picture without tearing and lower latency. Change it in the NVIDIA App under *Graphics → Global settings*.
+
+<details>
+<summary><b>Development log — 1.3.6</b></summary>
+
+- **How it is read** — through NVAPI, NVIDIA's public interface (github.com/NVIDIA/nvapi, MIT): `nvapi64.dll` by full path from System32, only Get functions (display id, VRR info, the global driver profile). Ids, setting values and structure sizes checked against NVIDIA's headers. The driver keeps these settings in its own profile database, which is why 1.2.1 removed the registry tweaks — none of them comes back.
+- **Rule** — Blur Busters, *G-SYNC 101: Optimal G-SYNC Settings & Conclusion*. Adaptive V-Sync and "up to the game" don't count as *On*.
+- **Main monitor** — the refresh rate comes from Windows for exactly that monitor (`EnumDisplaySettingsW`), not from the graphics card. A main monitor on another GPU, no driver, an old one (VRR info since R525) or any error: no row, no message.
+- **Start** — compiled and read on a background thread once the window is on screen; about 0.2 s there, nothing before the window shows. Not in the score, presets, *Verify*, drift or *Revert all*.
+- **Tests** — 17 unit tests with made-up driver values (the four looks, adaptive V-Sync, limit 1 FPS too high, short answers) and one that fails if the C# part ever looks up a function that could write; the real window shows all looks in EN and DE.
+
+</details>
+
+---
+
 ## [1.3.5] — 2026-12-13
 
 *Revert* now also brings back services, tasks, the location setting and boot values exactly as they were. No new tweaks, nothing removed: 103 tweaks, presets 16 / 64 / 80.

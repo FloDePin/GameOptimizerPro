@@ -9,7 +9,7 @@
 .AUTHOR
     FloDePin
 .VERSION
-    1.3.5
+    1.3.6
 #>
 
 $ErrorActionPreference = "Continue"
@@ -26,7 +26,7 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
 # startup/close log lines all derive from this, so a version bump only needs
 # to change this ONE value (keep it in sync with the .VERSION block above).
 # -----------------------------------------
-$Script:AppVersion = "1.3.5"
+$Script:AppVersion = "1.3.6"
 
 # --- STARTUP LOG (mehrere Orte) ---
 $logPaths = @(
@@ -6090,6 +6090,183 @@ function Show-UpdateNotice([string]$Tag) {
     Write-Log "Update check: $Tag is available (this is v$($Script:AppVersion))"
 }
 
+# ---- G-Sync / V-Sync / frame rate limit of the main monitor (1.3.6) ----
+# Read from the NVIDIA driver and shown on the dashboard, never written: only NVAPI Get functions
+# are looked up (no SetSetting / SaveSettings), and nothing goes into the score, presets, verify,
+# drift or Revert all. The driver keeps these settings in its own profile database, not in the
+# registry (why 1.2.1 removed the registry tweaks). NVAPI = NVIDIA's public interface
+# (github.com/NVIDIA/nvapi, MIT); ids, setting values and structure sizes checked against its
+# nvapi.h (NVDRS_SETTING_V1 is pack 4 = 12320 bytes), nvapi_interface.h and NvApiDriverSettings.h.
+# nvapi64.dll is loaded by full path from System32. Only the global profile is read -- a game's
+# own profile can differ. Rule, measured by Blur Busters ("G-SYNC 101: Optimal G-SYNC Settings &
+# Conclusion"): with G-Sync, V-Sync On in the driver (off in the game) and a limit at least 3 FPS
+# below the refresh rate; a lower limit is the user's choice. Adaptive V-Sync (On + tear control
+# enabled) does not count as On. Compiled and read on a background thread: the start never waits;
+# no driver, an old one (VRR info since R525), a main monitor on another GPU or any error = no row.
+$Script:NvSyncSource = @'
+using System;
+using System.Runtime.InteropServices;
+namespace GOP {
+  public static class NvCheck {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr LoadLibraryW(string path);
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi)] static extern IntPtr GetProcAddress(IntPtr lib, string name);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string device, int mode, IntPtr devMode);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr Query(uint id);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int F0();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FOut(out IntPtr h);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FH(IntPtr h);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FHOut(IntPtr h, out IntPtr p);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FGet(IntPtr h, IntPtr p, uint id, IntPtr setting);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FName([MarshalAs(UnmanagedType.LPStr)] string name, out uint id);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FVrr(uint id, IntPtr info);
+    static Query q;
+    static T Fn<T>(uint id) where T : class {
+      IntPtr p = q(id);
+      if (p == IntPtr.Zero) throw new InvalidOperationException("NVAPI 0x" + id.ToString("X8"));
+      return (T)(object)Marshal.GetDelegateForFunctionPointer(p, typeof(T));
+    }
+    static void Ok(int r, string what) { if (r != 0) throw new InvalidOperationException(what + " (" + r + ")"); }
+    // Refresh rate of one monitor (\\.\DISPLAY1): DEVMODEW is 220 bytes, dmSize at 68, dmDisplayFrequency at 184
+    public static int Hz(string device) {
+      IntPtr m = Marshal.AllocHGlobal(220);
+      try {
+        for (int i = 0; i < 220; i += 4) Marshal.WriteInt32(m, i, 0);
+        Marshal.WriteInt16(m, 68, 220);
+        return EnumDisplaySettingsW(device, -1, m) ? Marshal.ReadInt32(m, 184) : 0;   // -1 = ENUM_CURRENT_SETTINGS
+      } finally { Marshal.FreeHGlobal(m); }
+    }
+    // { can G-Sync, G-Sync on, limit, V-Sync mode, V-Sync tear control }; -1 = the driver doesn't say / not set
+    // Only Get functions are looked up -- nothing here can write a driver setting.
+    public static long[] Read(string device) {
+      if (IntPtr.Size != 8) throw new InvalidOperationException("64 bit only");
+      IntPtr lib = LoadLibraryW(Environment.GetFolderPath(Environment.SpecialFolder.System) + "\\nvapi64.dll");
+      if (lib == IntPtr.Zero) throw new InvalidOperationException("no NVIDIA driver");
+      IntPtr qi = GetProcAddress(lib, "nvapi_QueryInterface");
+      if (qi == IntPtr.Zero) throw new InvalidOperationException("no nvapi_QueryInterface");
+      q = (Query)Marshal.GetDelegateForFunctionPointer(qi, typeof(Query));
+      Ok(Fn<F0>(0x0150E828)(), "init");                                     // NvAPI_Initialize
+      long can = -1, on = -1;
+      uint id;
+      if (Fn<FName>(0xAE457190)(device, out id) == 0) {                     // NvAPI_DISP_GetDisplayIdByDisplayName
+        IntPtr v = Marshal.AllocHGlobal(24);                                // NV_GET_VRR_INFO_V1
+        try {
+          for (int i = 0; i < 24; i += 4) Marshal.WriteInt32(v, i, 0);
+          Marshal.WriteInt32(v, 0, 24 | (1 << 16));
+          if (Fn<FVrr>(0xDF8FDA57)(id, v) == 0) {                           // NvAPI_Disp_GetVRRInfo (R525+)
+            int f = Marshal.ReadInt32(v, 4); can = (f >> 1) & 1; on = (f >> 4) & 1;   // bIsVRRPossible, bIsDisplayInVRRMode
+          }
+        } finally { Marshal.FreeHGlobal(v); }
+      }
+      IntPtr s, g;
+      Ok(Fn<FOut>(0x0694D52E)(out s), "session");                           // NvAPI_DRS_CreateSession
+      try {
+        Ok(Fn<FH>(0x375DBD6B)(s), "load");                                  // NvAPI_DRS_LoadSettings
+        Ok(Fn<FHOut>(0x617BFF9F)(s, out g), "global");                      // NvAPI_DRS_GetCurrentGlobalProfile
+        return new long[] { can, on, Get(s, g, 0x10835002), Get(s, g, 0x00A879CF), Get(s, g, 0x005A375C) };   // FRL_FPS, VSYNCMODE, VSYNCTEARCONTROL
+      } finally { Fn<FH>(0xDAD9CFF8)(s); }                                   // NvAPI_DRS_DestroySession
+    }
+    static long Get(IntPtr s, IntPtr g, uint id) {          // NVDRS_SETTING_V1 (pack 4): 12320 bytes
+      IntPtr m = Marshal.AllocHGlobal(12320);
+      try {
+        for (int i = 0; i < 12320; i += 4) Marshal.WriteInt32(m, i, 0);
+        Marshal.WriteInt32(m, 0, 12320 | (1 << 16));
+        int r = Fn<FGet>(0x73BF8338)(s, g, id, m);          // NvAPI_DRS_GetSetting
+        if (r == -160) return -1;                           // NVAPI_SETTING_NOT_FOUND: the driver's default
+        Ok(r, "get");
+        if (Marshal.ReadInt32(m, 4108) != 0 || Marshal.ReadInt32(m, 4112) != 0) return -1;   // not set by the user
+        return (uint)Marshal.ReadInt32(m, 8220);            // u32CurrentValue
+      } finally { Marshal.FreeHGlobal(m); }
+    }
+  }
+}
+'@
+function Get-NvSyncView($Raw, [int]$Hz) {
+    # $Raw = { can G-Sync, G-Sync on, limit, V-Sync mode, tear control } from [GOP.NvCheck]::Read
+    # (-1 = not set / the driver doesn't say). $null = no row.
+    $r = @($Raw)
+    if ($r.Count -ne 5 -or $r[0] -ne 1 -or $Hz -lt 30) { return $null }
+    if ($r[1] -ne 1) {
+        return [pscustomobject]@{ Warn = $true; Fits = $false; Value = 'off'; ValueDE = 'aus'
+            Hint = 'Your main monitor can do G-Sync, but it is off. Switch it on in the NVIDIA App: System > G-SYNC.'
+            HintDE = 'Dein Hauptmonitor kann G-Sync, es ist aber aus. Einschalten in der NVIDIA App: System > G-SYNC.' }
+    }
+    $want = $Hz - 3
+    $lim = if ($r[2] -lt 0) { 0 } else { [int]($r[2] -band 0x3FF) }
+    $vm = [int64]$r[3]; $adaptive = [int64]$r[4] -eq 0x99941284L
+    $vsOn = $vm -eq 0x47814940L -and -not $adaptive
+    $vs, $vsDE = if ($vsOn) { 'on', 'an' }
+        elseif ($vm -eq 0x47814940L) { 'adaptive', 'adaptiv' }
+        elseif ($vm -eq 0x08416747L) { 'off', 'aus' }
+        elseif ($vm -eq 0x18888888L) { 'Fast', 'Schnell' }
+        elseif ($vm -eq -1 -or $vm -eq 0x60925292L) { 'up to the game', 'je nach Spiel' }
+        else { 'another mode', 'anderer Modus' }
+    $lt, $ltDE = if ($lim -gt 0) { "limit $lim FPS", "Limit $lim FPS" } else { 'no limit', 'kein Limit' }
+    $fits = $vsOn -and $lim -gt 0 -and $lim -le $want
+    $m = $Script:Mid
+    $v = [pscustomobject]@{ Warn = -not $fits; Fits = $fits
+        Value = "on${m}V-Sync $vs$m$lt$(if ($fits) { ' -- fits' })"; ValueDE = "an${m}V-Sync $vsDE$m$ltDE$(if ($fits) { ' -- passt' })"
+        Hint = ''; HintDE = '' }
+    $gain = 'No extra FPS -- a picture without tearing and lower latency.'
+    $gainDE = 'Bringt keine FPS -- ein Bild ohne Risse und weniger Verzögerung.'
+    if ($fits) {
+        $v.Hint = "Fits G-Sync at $Hz Hz: V-Sync On in the driver, limit at least 3 FPS below the refresh rate. $gain Global NVIDIA settings; a game's own profile can differ."
+        $v.HintDE = "Passt zu G-Sync bei $Hz Hz: V-Sync im Treiber an, Limit mindestens 3 FPS unter der Bildwiederholrate. $gainDE Globale NVIDIA-Einstellungen; das Profil eines Spiels kann abweichen."
+    } else {
+        $fix = @(); $fixDE = @()
+        if (-not $vsOn) { $fix += 'V-Sync to On in the driver (off in the game)'; $fixDE += 'V-Sync im Treiber auf An (im Spiel aus)' }
+        if ($lim -le 0 -or $lim -gt $want) { $fix += "the frame rate limit (Max Frame Rate) to $want FPS or lower"; $fixDE += "das FPS-Limit auf höchstens $want FPS" }
+        $v.Hint = "With G-Sync at $Hz Hz set $($fix -join ' and ') -- in the NVIDIA App: Graphics > Global settings. $gain Games with Reflex limit themselves."
+        $v.HintDE = "Mit G-Sync bei $Hz Hz: $($fixDE -join ' und ') -- in der NVIDIA App unter Grafik > Globale Einstellungen. $gainDE Spiele mit Reflex begrenzen sich selbst."
+    }
+    $v
+}
+function Start-NvSyncCheck {
+    $st = @{ Ps = $null; Rs = $null; Handle = $null; Ticks = 0 }
+    try {
+        $dev = [System.Windows.Forms.Screen]::PrimaryScreen.DeviceName      # \\.\DISPLAY1 = the main monitor
+        $st.Rs = [runspacefactory]::CreateRunspace(); $st.Rs.ApartmentState = 'MTA'; $st.Rs.Open()
+        $st.Ps = [powershell]::Create(); $st.Ps.Runspace = $st.Rs
+        [void]$st.Ps.AddScript({
+            param($Src, $Dev)
+            try {
+                if (-not ('GOP.NvCheck' -as [type])) { Add-Type -Language CSharp -TypeDefinition $Src -ErrorAction Stop }
+                @([GOP.NvCheck]::Hz($Dev)) + @([GOP.NvCheck]::Read($Dev))
+            } catch { "ERR $($_.Exception.Message)" }
+        }).AddArgument($Script:NvSyncSource).AddArgument($dev)
+        $st.Handle = $st.Ps.BeginInvoke()
+    } catch { return }
+    $timer = New-Object System.Windows.Threading.DispatcherTimer
+    $timer.Interval = [TimeSpan]::FromMilliseconds(500)
+    $timer.Add_Tick({
+        $st.Ticks++
+        if (-not $st.Handle.IsCompleted -and $st.Ticks -lt 40) { return }
+        $timer.Stop()
+        if (-not $st.Handle.IsCompleted) { Write-Log 'NVIDIA sync check: no answer from the driver within 20 s -- no row'; return }   # left behind, ends with the app
+        $out = $null
+        try { $out = @($st.Ps.EndInvoke($st.Handle)) } catch { }
+        try { $st.Ps.Dispose(); $st.Rs.Close(); $st.Rs.Dispose() } catch { }
+        Show-NvSyncRow $out
+    }.GetNewClosure())
+    $timer.Start()
+}
+function Show-NvSyncRow($Out) {
+    # $Out = { refresh rate of the main monitor, the five driver values } or an "ERR ..." line
+    $box = $Script:Dash.NvRow
+    if (-not $box) { return }
+    $box.Children.Clear()
+    $o = @($Out)
+    $v = if ($o.Count -eq 6) { Get-NvSyncView @($o[1..5]) ([int]$o[0]) } else { $null }
+    if (-not $v) {
+        Write-Log "NVIDIA sync check: no row ($(if ($o.Count -eq 6) { "main monitor $($o[0]) Hz, can G-Sync: $($o[1])" } elseif ($o.Count) { "$($o[0])" } else { 'no answer' }))"
+        return
+    }
+    $U = $Script:UI
+    $box.Children.Add((New-HStack @((New-Icon 0xE7F4 13 $U.NV @(0, 0, 10, 0)), (New-Text 'G-Sync' 12.5 $U.TEXT 'SemiBold'),
+        (New-Text "   $($v.Value)" 12.5 $(if ($v.Warn) { $U.AMBER } else { $U.TEXT2 }) -DE "   $($v.ValueDE)")) @(0, 6, 0, 0))) | Out-Null
+    $box.Children.Add((New-Text $v.Hint 11.5 $U.DIM 'Normal' -Wrap -Margin 23, 1, 0, 0 -DE $v.HintDE)) | Out-Null
+    Write-Log "NVIDIA sync check (read only): G-Sync $($v.Value -replace '\s+--\s+', ' - ') at $($o[0]) Hz"
+}
+
 function Get-SecurityStatus {
     # Value / Hint in English, ValueDE / HintDE in German (Info: DE / EN switch). The hints say what
     # the feature is, not only its state -- "memory integrity" alone tells most people nothing.
@@ -6205,6 +6382,11 @@ function Build-DashboardPage {
             (New-Text $adv 12.5 $(if ($atMax) { $U.DIM } else { $U.AMBER }) -DE $advDE)) @(0, 3, 0, 0))) | Out-Null
         $mi++
     }
+    # G-Sync / V-Sync / limit of the main monitor from the NVIDIA driver -- shown only (1.3.6).
+    # Filled by a background read that starts once the window is on screen (ContentRendered: the
+    # runspace costs ~50 ms on this thread); stays empty without a G-Sync monitor on the NVIDIA GPU.
+    $D.NvRow = New-VStack @()
+    $mon.Children.Add($D.NvRow) | Out-Null
     # Two Windows security features that cost performance -- shown only, never switched here
     foreach ($s in @(Get-SecurityStatus)) {
         $mon.Children.Add((New-HStack @((New-Icon 0xE72E 13 $U.SLATE @(0, 0, 10, 0)), (New-Text $s.Label 12.5 $U.TEXT 'SemiBold'),
@@ -8173,7 +8355,7 @@ Write-Host "[$(Get-Date -f 'HH:mm:ss')] Alles OK  --  ShowDialog wird aufgerufen
 # Console was already hidden at startup (where the host allows it).
 
 Set-Splash "Almost done ..." 97
-$Window.Add_ContentRendered({ Close-Splash })   # main window is on screen -> splash goes
+$Window.Add_ContentRendered({ Close-Splash; if ($IsNVIDIA -and $Script:Dash.NvRow) { Start-NvSyncCheck } })   # main window is on screen -> splash goes, NVIDIA row is read
 
 Register-ClosureFunctions   # the functions defined since the first call (see there)
 

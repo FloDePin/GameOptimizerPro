@@ -141,7 +141,7 @@ Ein Preset setzt nur die Haken — du prüfst die Liste und klickst selbst auf *
 
 ### 🛠️ Werkzeuge
 
-- 📊 **Dashboard** — Hardware-Überblick, Optimierungs-Score (gemessen am empfohlenen Preset Balanced), Hinweis auf eine neuere Version, Check der Bildwiederholrate, Live-Monitor für CPU / RAM / Datenträger / Netzwerk, Ping-Test (Latenz, Paketverlust, Jitter), Snapshot & Vergleich (bleibt nach einem Neustart erhalten, z. B. über ein Windows-Update hinweg)
+- 📊 **Dashboard** — Hardware-Überblick, Optimierungs-Score (gemessen am empfohlenen Preset Balanced), Hinweis auf eine neuere Version, Check der Bildwiederholrate, mit NVIDIA-Grafikkarte ein Check, ob G-Sync, V-Sync und FPS-Limit im Treiber zum Hauptmonitor passen (nur Anzeige, am Treiber wird nichts geändert), Live-Monitor für CPU / RAM / Datenträger / Netzwerk, Ping-Test (Latenz, Paketverlust, Jitter), Snapshot & Vergleich (bleibt nach einem Neustart erhalten, z. B. über ein Windows-Update hinweg)
 - 🔧 **BIOS Guide** — 16 Plattformen (AM5, AM4, Intel LGA1851 / 1700 / 1200 / 1151), Menüpfade für ASUS, MSI, Gigabyte und ASRock, Live-Check von EXPO/XMP, Resizable BAR, CSM und Secure Boot. Nur lesend: das BIOS stellst du selbst um
 - 🚀 **Autostart-Manager** — Run-Schlüssel, Autostart-Ordner und die Autostart-Aufgaben von Store-Apps, deaktivieren / aktivieren wie im Task-Manager, nichts wird gelöscht; dazu die Startverzögerung, wo Windows eine gemessen hat
 - ⚙️ **Dienste** — fragt nach, bevor kritische Dienste wie Windows Update, BITS oder die Druckwarteschlange angefasst werden; *Aktivieren* stellt die vorherige Starteinstellung wieder her
