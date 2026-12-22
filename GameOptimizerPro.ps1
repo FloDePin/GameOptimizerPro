@@ -9,7 +9,7 @@
 .AUTHOR
     FloDePin
 .VERSION
-    1.3.7
+    1.3.8
 #>
 
 $ErrorActionPreference = "Continue"
@@ -26,7 +26,7 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
 # startup/close log lines all derive from this, so a version bump only needs
 # to change this ONE value (keep it in sync with the .VERSION block above).
 # -----------------------------------------
-$Script:AppVersion = "1.3.7"
+$Script:AppVersion = "1.3.8"
 
 # --- STARTUP LOG (mehrere Orte) ---
 $logPaths = @(
@@ -1279,7 +1279,7 @@ function Confirm-RegistryBackup([string]$Label) {
     $more = $Script:BackupProblems.Count - 6
     $r = [System.Windows.MessageBox]::Show(
         "The registry backup is not complete. Not saved:`n  - " + (@($Script:BackupProblems | Select-Object -First 6) -join "`n  - ") + $(if ($more -gt 0) { "`n  ... and $more more" } else { "" }) +
-        "`n`nA full drive or an antivirus program can be the reason (details in the log).`n`nYes = go on anyway; every tweak still has its own revert`nNo = stop, nothing is changed",
+        "`n`nA full drive or an antivirus program can be the reason (details in the log).`n`nYes = go on anyway; every setting still has its own revert`nNo = stop, nothing is changed",
         "GameOptimizerPro -- Registry backup failed",
         [System.Windows.MessageBoxButton]::YesNo,
         [System.Windows.MessageBoxImage]::Warning,
@@ -4790,7 +4790,7 @@ Set-Splash "Building the interface ..." 22
                             <Border Width="3" CornerRadius="2" Background="#e53935" Margin="0,2,16,2"/>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="Tweaks" FontSize="26" FontWeight="SemiBold" Foreground="#e6edf3"/>
-                                <TextBlock Name="TweaksSub" Text="Every tweak can be undone &#183; live status where Windows reports it" FontSize="12.5" Foreground="#7d8896" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+                                <TextBlock Name="TweaksSub" Text="Every setting can be undone, cleanups can't &#183; live status where Windows reports it" FontSize="12.5" Foreground="#7d8896" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button Name="BtnSelectAll" Style="{StaticResource GopBtn}" Content="All" Margin="8,0,0,0"/>
@@ -7082,8 +7082,8 @@ function Update-ScoreCard {
     $col = if ($score -ge 80) { $Script:UI.GREEN } elseif ($score -ge 50) { $Script:UI.AMBER } else { $Script:UI.ERR }
     $D.ScorePct.Text = "$score %"; $D.ScorePct.Foreground = Brush $col
     $D.ScoreLine.Text = Select-Lang "$a of $c tweaks of the recommended Balanced preset are active" "$a von $c Tweaks des empfohlenen Balanced-Presets sind aktiv"
-    $D.ScoreSub.Text = Select-Lang ("All tweaks: $($sc.Active) active$($Script:Mid)$($sc.Inactive) inactive" + $(if ($sc.NA) { "$($Script:Mid)$($sc.NA) not applicable here" } else { "" }) + "$($Script:Mid)drift check at every start") `
-        ("Alle Tweaks: $($sc.Active) aktiv$($Script:Mid)$($sc.Inactive) inaktiv" + $(if ($sc.NA) { "$($Script:Mid)$($sc.NA) hier nicht anwendbar" } else { "" }) + "$($Script:Mid)Drift-Prüfung bei jedem Start")
+    $D.ScoreSub.Text = Select-Lang ("All tweaks: $($sc.Active) active$($Script:Mid)$($sc.Inactive) inactive$($Script:Mid)$($sc.OneTime) one-time" + $(if ($sc.NA) { "$($Script:Mid)$($sc.NA) not applicable here" } else { "" }) + "$($Script:Mid)drift check at every start") `
+        ("Alle Tweaks: $($sc.Active) aktiv$($Script:Mid)$($sc.Inactive) inaktiv$($Script:Mid)$($sc.OneTime) einmalige" + $(if ($sc.NA) { "$($Script:Mid)$($sc.NA) hier nicht anwendbar" } else { "" }) + "$($Script:Mid)Drift-Prüfung bei jedem Start")
     Set-Bar $D.ScoreBar $score $col
     $bs = Get-BackupSummary
     if ($D.SafeBackup) { $D.SafeBackup.Text = Select-Lang $bs.Last $bs.LastDE }   # missing: the dashboard was not built completely
@@ -7110,7 +7110,7 @@ function Build-PresetsPage {
     $defs = @(
         @{ Name = 'Minimal';    Color = $U.GREEN; Fg = '#ffffff'; Desc = 'Safe basics only: privacy, gaming priority, network latency. No app removal, nothing you would miss. Ideal first run.'; DescDE = 'Nur sichere Grundlagen: Datenschutz, Gaming-Priorität, Netzwerk-Latenz. Keine App-Entfernung, nichts, was du vermissen würdest. Ideal für den ersten Lauf.' }
         @{ Name = 'Balanced';   Color = $U.AMBER; Fg = '#1a1205'; Desc = 'Minimal + Ultimate Performance, timer and audio tweaks, GPU scheduling (HAGS), light debloat (Copilot, Recall, tips & ads) and the Windows AI and privacy switches. The recommended all-round setup.'; DescDE = 'Minimal + Ultimate Performance, Timer- und Audio-Tweaks, GPU-Planung (HAGS), leichtes Debloat (Copilot, Recall, Tipps & Werbung) und die Windows-KI- und Datenschutz-Schalter. Die empfohlene Allround-Einstellung.' }
-        @{ Name = 'Aggressive'; Color = $U.RED;   Fg = '#ffffff'; Desc = 'Balanced + Xbox / OneDrive removal, no background Store apps, no drivers from Windows Update, no hibernation, no memory compression, the hosts-file telemetry block. For experienced users -- removed apps come back through the Microsoft Store or System Restore.'; DescDE = 'Balanced + Entfernen von Xbox / OneDrive, keine Store-Apps im Hintergrund, keine Treiber über Windows Update, kein Ruhezustand, keine Speicherkomprimierung, die Telemetrie-Sperre in der hosts-Datei. Für erfahrene Nutzer -- entfernte Apps kommen über den Microsoft Store oder die Systemwiederherstellung zurück.' }
+        @{ Name = 'Aggressive'; Color = $U.RED;   Fg = '#ffffff'; Desc = 'Balanced + Xbox / OneDrive removal, no background Store apps, no drivers from Windows Update, no sleep or hibernation, no Windows Search index, no lock screen, no memory compression, the hosts-file telemetry block and a few smaller ones. For experienced users -- removed apps come back through the Microsoft Store or System Restore.'; DescDE = 'Balanced + Entfernen von Xbox / OneDrive, keine Store-Apps im Hintergrund, keine Treiber über Windows Update, kein Standby und kein Ruhezustand, keine Windows-Suchindizierung, kein Sperrbildschirm, keine Speicherkomprimierung, die Telemetrie-Sperre in der hosts-Datei und ein paar kleinere. Für erfahrene Nutzer -- entfernte Apps kommen über den Microsoft Store oder die Systemwiederherstellung zurück.' }
     )
     $grid = New-Object Windows.Controls.Grid; $grid.Margin = Th 0, 0, -14, 0
     foreach ($i in 0..2) { $cd = New-Object Windows.Controls.ColumnDefinition; $cd.Width = New-Object Windows.GridLength(1, [Windows.GridUnitType]::Star); $grid.ColumnDefinitions.Add($cd) }
@@ -7148,9 +7148,10 @@ function Build-PresetsPage {
         } catch { Set-Status "Could not save the list: $($_.Exception.Message)" }
     })
     $imp.Add_Click({
+        if ($Script:Busy) { return }   # 1.3.8: not while an Apply / Revert is running
         $dlg = New-Object Microsoft.Win32.OpenFileDialog
         $dlg.Filter = 'Text file (*.txt)|*.txt|All files (*.*)|*.*'
-        if (-not $dlg.ShowDialog($Window)) { return }
+        if (-not $dlg.ShowDialog($Window) -or $Script:Busy) { return }
         try { $lines = @(Get-Content -LiteralPath $dlg.FileName -Encoding UTF8 -ErrorAction Stop | ForEach-Object { "$_".Trim() } | Where-Object { $_ -and -not $_.StartsWith('#') }) }
         catch { Set-Status "Could not read the list: $($_.Exception.Message)"; return }
         $lines = @($lines | ForEach-Object { if ($Script:RenamedTweaks.ContainsKey($_)) { $Script:RenamedTweaks[$_] } else { $_ } })
@@ -7262,10 +7263,10 @@ function Build-BackupsPage {
         (New-Text $LogFile 11.5 $U.MUTED 'Normal' -Wrap -Mono -Margin 0, 8, 0, 0)) $b2 -TextDE 'Jede Aktion dieser Sitzung landet in einer Log-Datei -- was angewendet wurde, was fehlschlug und warum.')
     $b3 = New-Btn 'Open System Restore' $U.CARD2 $U.TEXT 0xE7A7
     $b3.Add_Click({ try { Start-Process "rstrui.exe" } catch { [System.Windows.MessageBox]::Show("Could not open System Restore (rstrui.exe). Run it manually: Start -> type rstrui", "Error") | Out-Null } })
-    Add-Grid2 $grid (& $mk 'System Restore' $U.GREEN 'A restore point is created before every Apply that removes apps; if System Protection is off, you are asked first. Removed apps also come back through the Microsoft Store. Everything else has its own revert and is in the registry backup.' @() $b3 -TextDE 'Vor jedem Apply, das Apps entfernt, wird ein Wiederherstellungspunkt erstellt; ist der Computerschutz aus, wirst du vorher gefragt. Entfernte Apps kommen auch über den Microsoft Store zurück. Alles andere hat einen eigenen Revert und steckt im Registry-Backup.')
+    Add-Grid2 $grid (& $mk 'System Restore' $U.GREEN 'A restore point is created before every Apply that removes apps; if System Protection is off, you are asked first. Removed apps also come back through the Microsoft Store (OneDrive: its installer, Recall: the Windows Features). Every setting has its own revert, and every registry key a tweak touches is in the registry backup. Files the cleanups deleted stay deleted.' @() $b3 -TextDE 'Vor jedem Apply, das Apps entfernt, wird ein Wiederherstellungspunkt erstellt; ist der Computerschutz aus, wirst du vorher gefragt. Entfernte Apps kommen auch über den Microsoft Store zurück (OneDrive: sein Installer, Recall: die Windows-Features). Jede Einstellung hat einen eigenen Revert, und jeder Registry-Schlüssel, den ein Tweak anfasst, steckt im Registry-Backup. Was die Bereinigungen gelöscht haben, bleibt gelöscht.')
     $b4 = New-Btn 'Revert all ...' $U.AMBER '#1a1205' 0xE7A7 -Bold
     $b4.Add_Click({ $BtnRevertAll.RaiseEvent((New-Object System.Windows.RoutedEventArgs([System.Windows.Controls.Button]::ClickEvent))) })
-    Add-Grid2 $grid (& $mk 'Revert all' $U.AMBER 'Sets every tweak GameOptimizerPro applied back to the Windows default (or your own earlier value where one was noted) -- without System Restore; some changes only show after a restart. Settings you made yourself stay. Removed apps come back through the Microsoft Store or System Restore.' @() $b4 -TextDE 'Setzt jeden Tweak, den GameOptimizerPro angewendet hat, auf den Windows-Standard zurück (oder auf deinen eigenen früheren Wert, wo einer gemerkt wurde) -- ohne Systemwiederherstellung; manche Änderungen wirken erst nach einem Neustart. Einstellungen, die du selbst gemacht hast, bleiben. Entfernte Apps kommen über den Microsoft Store oder die Systemwiederherstellung zurück.')
+    Add-Grid2 $grid (& $mk 'Revert all' $U.AMBER 'Sets every setting GameOptimizerPro changed back to the Windows default (or your own earlier value where one was noted) -- without System Restore; some changes only show after a restart. Settings you made yourself stay. Removed apps come back through the Microsoft Store or System Restore; files the cleanups deleted stay deleted.' @() $b4 -TextDE 'Setzt jede Einstellung, die GameOptimizerPro geändert hat, auf den Windows-Standard zurück (oder auf deinen eigenen früheren Wert, wo einer gemerkt wurde) -- ohne Systemwiederherstellung; manche Änderungen wirken erst nach einem Neustart. Einstellungen, die du selbst gemacht hast, bleiben. Entfernte Apps kommen über den Microsoft Store oder die Systemwiederherstellung zurück; was die Bereinigungen gelöscht haben, bleibt gelöscht.')
     Add-Grid2 $grid (& $mk 'Drift check' $U.WIN11 'After every Apply the active tweaks are recorded. At every start the tool checks whether a Windows update reset any of them and offers to re-apply them -- no background process, no autostart.' @(
         (New-Text "Baseline: $(Get-BaselineSummary)" 12 $U.DIM 'Normal' -Wrap -Margin 0, 8, 0, 0 -DE "Aufzeichnung: $(Get-BaselineSummary -DE)")) $null -TextDE 'Nach jedem Apply werden die aktiven Tweaks aufgezeichnet. Bei jedem Start prüft das Tool, ob ein Windows-Update welche davon zurückgesetzt hat, und bietet an, sie erneut anzuwenden -- kein Hintergrundprozess, kein Autostart.')
     $BackupsPanel.Children.Add($grid) | Out-Null
@@ -7383,7 +7384,7 @@ function Register-ClosureFunctions {
     }
 }
 Register-ClosureFunctions
-Set-Expl ($Window.FindName("TweaksSub")) "Every tweak can be undone$($Script:Mid)live status where Windows reports it" "Jeder Tweak lässt sich rückgängig machen$($Script:Mid)Live-Status, wo Windows ihn meldet"
+Set-Expl ($Window.FindName("TweaksSub")) "Every setting can be undone, cleanups can't$($Script:Mid)live status where Windows reports it" "Jede Einstellung umkehrbar, Bereinigungen nicht$($Script:Mid)Live-Status, wo Windows ihn meldet"
 Set-Expl ($Window.FindName("BiosSub")) "Every platform with the BIOS settings that matter and the menu path for your board maker -- yours is detected and pre-selected. Read-only: you set everything in the BIOS yourself." "Jede Plattform mit den BIOS-Einstellungen, auf die es ankommt, und dem Menüpfad für deinen Board-Hersteller -- deine ist erkannt und vorausgewählt. Nur zum Lesen: Im BIOS stellst du alles selbst ein."
 foreach ($x in @(
     @('LegendGrey', "Grey: one-time actions (nothing lasting to check) and tweaks that don't apply to this PC, e.g. for a network adapter without that setting", "Grau: einmalige Aktionen (nichts Dauerhaftes zu prüfen) und Tweaks, die auf diesen PC nicht zutreffen, z. B. für einen Netzwerkadapter ohne diese Einstellung"),

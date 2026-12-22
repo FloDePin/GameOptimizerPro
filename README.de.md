@@ -40,8 +40,8 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 
 ## ✨ Was GameOptimizerPro ausmacht
 
-- ↩️ **Jede Einstellung lässt sich rückgängig machen** — alle 103 Tweaks haben ein eigenes Revert zum Windows-Standard oder zu deinem eigenen früheren Wert, wo du einen eingestellt hattest (Größe der Auslagerungsdatei, Energieplan und seine Zeiten, DNS-Server, Netzwerkadapter, Dienste, Telemetrie-Aufgaben, Standort, Boot-Timer, Ordneransichten, Soundschema, visuelle Effekte) — alles, was das Tool angewendet hat, auf einmal (*Revert all*; was du selbst eingestellt hast, bleibt) oder nur die angehakten (*Revert selected*). Nur zwei Arten gehen in eine Richtung: App-Entfernungen (sie kommen über den Microsoft Store oder die Systemwiederherstellung zurück) und die Bereinigungen (gelöschte Dateien bleiben gelöscht — die Frage vor dem *Apply* nennt sie einzeln).
-- 🟢 **Du siehst, was aktiv ist** — 93 Tweaks haben einen Live-Status, direkt aus Windows gelesen (Registry, Dienste, Energieplan), nicht aus einer Liste dessen, was du mal angeklickt hast.
+- ↩️ **Jede Einstellung lässt sich rückgängig machen** — jeder Tweak, der eine Einstellung ändert, hat ein eigenes Revert zum Windows-Standard oder zu deinem eigenen früheren Wert, wo du einen eingestellt hattest (Größe der Auslagerungsdatei, Energieplan und seine Zeiten, DNS-Server, Netzwerkadapter, Dienste, Telemetrie-Aufgaben, Standort, Boot-Timer, Ordneransichten, Soundschema, visuelle Effekte) — alles, was das Tool angewendet hat, auf einmal (*Revert all*; was du selbst eingestellt hast, bleibt) oder nur die angehakten (*Revert selected*). Nur zwei Arten gehen in eine Richtung: die 5 App-Entfernungen (sie kommen über den Microsoft Store oder die Systemwiederherstellung zurück, OneDrive über seinen Installer, Recall über die Windows-Features) und die 10 Bereinigungen (gelöschte Dateien bleiben gelöscht — die Frage vor dem *Apply* nennt jede, die Dateien löscht).
+- 🟢 **Du siehst, was aktiv ist** — 93 Tweaks haben einen Live-Status, direkt aus Windows gelesen (Registry, Dienste, Energieplan), nicht aus einer Liste dessen, was du mal angeklickt hast. Die übrigen 10 sind die einmaligen Bereinigungen, bei denen es danach nichts zu prüfen gibt.
 - 🔄 **Merkt, wenn Windows Tweaks zurücksetzt** — Updates stellen gern Dinge zurück. Beim Start vergleicht das Tool mit deinem letzten Apply und bietet an, Zurückgesetztes neu anzuwenden.
 - 🛟 **Sicherheitsnetz vor jeder Änderung** — ein `.reg`-Backup aller betroffenen Schlüssel vor jedem Apply und Revert, dazu ein Systemwiederherstellungspunkt, sobald Apps entfernt werden.
 - 🧾 **Ehrliche Beschreibungen** — jeder Tweak sagt, was er tut, was er kostet und wo Windows ihn ignoriert (z. B. Richtlinien, die nur auf Enterprise / Education wirken).
@@ -69,7 +69,7 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 | 🪟 Windows | 51 | Debloat (Copilot, Recall, OneDrive, still nachinstallierte Vorschlags-Apps, Tipps & Werbung), Telemetrie & Datenschutz, die Windows-KI-Schalter, Windows-Update-Steuerung, Hintergrund-Apps, Ultimate Performance, Timer (Dynamic Tick), Komfort |
 | 🎮 Gaming | 7 | Spielmodus, MMCSS, CPU-Priorität, Vollbildoptimierungen, der Windows-Schalter für GPU-Planung (HAGS), Shader-Cache |
 | 🌐 Netzwerk | 11 | Nagle, LSO, Network Throttling, DNS (Cloudflare / Google, IPv4 + IPv6), TCP-Auto-Tuning, Energy-Efficient Ethernet, Interrupt Moderation, Energiesparen der Adapter |
-| 💾 RAM & Speicher | 14 | Auslagerungsdatei, Speicherkomprimierung, TRIM, Schreibcache, Ruhezustand + **Deep Clean** (6 Bereinigungen, jede zeigt die freigegebenen MB) |
+| 💾 RAM & Speicher | 14 | Auslagerungsdatei, Speicherkomprimierung, TRIM, Schreibcache, Ruhezustand + **Deep Clean** (6 Bereinigungen) |
 | 🪟 Windows 11 | 7 | Klassisches Kontextmenü, Taskleiste links, Widgets, Start-Empfehlungen, Task beenden, Dynamische Beleuchtung |
 | 🔊 Audio | 4 | Audioverbesserungen, MMCSS-Audio, Priorität des Audiodienstes, Soundschema |
 | ⚡ Energie | 9 | USB- / USB-3- / PCIe-Energiesparen, Festplatten- und System-Standby, Weck-Timer, Bildschirm-Timeout, CPU-Min / -Max |
@@ -135,14 +135,14 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 |---|:---:|---|
 | 🟢 **Minimal** | 16 | Sichere Grundlagen: Datenschutz, Gaming-Priorität, Netzwerk-Latenz. Keine App-Entfernung — ideal für den ersten Lauf. |
 | 🟠 **Balanced** | 64 | Minimal + Ultimate Performance, Timer- und Audio-Tweaks, GPU-Planung (HAGS), leichtes Debloat (Copilot, Recall, Tipps & Werbung) und die Windows-KI- und Datenschutz-Schalter. Die empfohlene Allround-Einstellung. |
-| 🔴 **Aggressive** | 80 | Balanced und dazu das Entfernen von Xbox-Apps und OneDrive, keine Store-Apps im Hintergrund, keine Treiber über Windows Update, kein Ruhezustand, keine Speicherkomprimierung, die Telemetrie-Sperre in der hosts-Datei. Für erfahrene Nutzer. Ein Tweak, den Microsoft als Einstellung zur Fehlersuche beschreibt (Dynamic Tick), *Disable Write-Cache Buffer Flushing* (Datenverlust möglich) und zwei, die laut Microsoft eher bremsen oder nichts bringen (Prefetch / SysMain aus, Vollbildoptimierungen aus), sind in keinem Preset. |
+| 🔴 **Aggressive** | 80 | Balanced und dazu das Entfernen von Xbox-Apps und OneDrive, keine Store-Apps im Hintergrund, keine Treiber über Windows Update, kein Standby und kein Ruhezustand, keine Windows-Suchindizierung, kein Sperrbildschirm, keine Speicherkomprimierung, die Telemetrie-Sperre in der hosts-Datei und ein paar kleinere. Für erfahrene Nutzer. Ein Tweak, den Microsoft als Einstellung zur Fehlersuche beschreibt (Dynamic Tick), *Disable Write-Cache Buffer Flushing* (Datenverlust möglich) und zwei, die laut Microsoft eher bremsen oder nichts bringen (Prefetch / SysMain aus, Vollbildoptimierungen aus), sind in keinem Preset. |
 
-Ein Preset setzt nur die Haken — du prüfst die Liste und klickst selbst auf **Apply selected**. Schon aktive Tweaks bleiben, wie sie sind. Bewusst in keinem Preset: automatische Windows-Updates oder TCP-Auto-Tuning abschalten, die geplante Laufwerksoptimierung, Funktionsupdates anhalten, die DNS-Anbieter und ein paar Geschmacksfragen.
+Ein Preset setzt nur die Haken — du prüfst die Liste und klickst selbst auf **Apply selected**. Schon aktive Tweaks bleiben, wie sie sind. Bewusst in keinem Preset: die 10 einmaligen Bereinigungen, automatische Windows-Updates oder TCP-Auto-Tuning abschalten, die geplante Laufwerksoptimierung, Funktionsupdates anhalten, die DNS-Anbieter und ein paar Geschmacksfragen.
 
 ### 🛠️ Werkzeuge
 
 - 📊 **Dashboard** — Hardware-Überblick, Optimierungs-Score (gemessen am empfohlenen Preset Balanced), Hinweis auf eine neuere Version, Check der Bildwiederholrate, mit NVIDIA-Grafikkarte ein Check, ob G-Sync, V-Sync und FPS-Limit im Treiber zum Hauptmonitor passen (nur Anzeige, am Treiber wird nichts geändert), Live-Monitor für CPU / RAM / Datenträger / Netzwerk, Ping-Test (Latenz, Paketverlust, Jitter), Snapshot & Vergleich (bleibt nach einem Neustart erhalten, z. B. über ein Windows-Update hinweg)
-- 🔧 **BIOS Guide** — 16 Plattformen (AM5, AM4, Intel LGA1851 / 1700 / 1200 / 1151), Menüpfade für ASUS, MSI, Gigabyte und ASRock, Live-Check von EXPO/XMP, Resizable BAR, CSM und Secure Boot. Nur lesend: das BIOS stellst du selbst um
+- 🔧 **BIOS Guide** — 15 Plattformen (AM5, AM4, Intel LGA1851 / 1700 / 1200 / 1151) und eine allgemeine Liste für alle anderen, Menüpfade für ASUS, MSI, Gigabyte und ASRock, Live-Check von EXPO/XMP, Resizable BAR, CSM und Secure Boot. Nur lesend: das BIOS stellst du selbst um
 - 🚀 **Autostart-Manager** — Run-Schlüssel, Autostart-Ordner und die Autostart-Aufgaben von Store-Apps, deaktivieren / aktivieren wie im Task-Manager, nichts wird gelöscht; dazu die Startverzögerung, wo Windows eine gemessen hat
 - ⚙️ **Dienste** — fragt nach, bevor kritische Dienste wie Windows Update, BITS oder die Druckwarteschlange angefasst werden; *Aktivieren* stellt die vorherige Starteinstellung wieder her
 - 🗄️ **Backups & Log** — Registry-Backups, Systemwiederherstellung, Revert all, Log-Datei
@@ -151,9 +151,9 @@ Ein Preset setzt nur die Haken — du prüfst die Liste und klickst selbst auf *
 ## 🛡️ Sicherheit
 
 - **Registry-Backup** vor jedem Apply und Revert — die `.reg`-Dateien liegen in `%LOCALAPPDATA%\GameOptimizerPro\RegistryBackups` (die neuesten 20 dieses Tools und das allererste, je rund 3 MB). Ein Doppelklick schreibt die gesicherten Werte zurück; `_remove-new-keys.reg` löscht Schlüssel, die es vorher noch nicht gab. Lässt sich das Backup nicht vollständig speichern, fragt das Tool, bevor es etwas ändert. **Ein Wiederherstellungspunkt** kommt dazu, sobald ein Apply Apps entfernt
-- **Entfernte Apps** (OneDrive, Xbox, …) sind das Einzige, was ein Revert nicht neu installieren kann — sie kommen über den Microsoft Store (OneDrive: sein Installer) oder die Systemwiederherstellung zurück. Ist der Computerschutz aus, fragt das Tool, bevor es etwas entfernt. Diese Tweaks sind mit *removes app* markiert
+- **Was ein Revert nicht zurückholt** — entfernte Apps (OneDrive, Xbox, …) und die Dateien, die die Bereinigungen gelöscht haben. Apps kommen über den Microsoft Store (OneDrive: sein Installer, Recall: die Windows-Features) oder die Systemwiederherstellung zurück; ist der Computerschutz aus, fragt das Tool, bevor es etwas entfernt. Diese Tweaks sind mit *removes app* markiert. Gelöschte Dateien bleiben gelöscht
 - **SHA256-Kette** — `install.ps1` startet nur ein Skript, dessen Prüfsumme zu [CHECKSUMS.txt](CHECKSUMS.txt) passt, und zwar genau diese Bytes aus einem Ordner, in den nur Administratoren schreiben dürfen
-- **Kein Hintergrundprozess, keine Telemetrie** — die Prüfung auf zurückgesetzte Tweaks läuft nur, wenn du das Tool startest. Die einzige Netzwerkanfrage: beim Start ein Blick auf GitHub, ob es eine neuere Version gibt (gesendet wird nichts)
+- **Kein Hintergrundprozess, keine Telemetrie** — die Prüfung auf zurückgesetzte Tweaks läuft nur, wenn du das Tool startest. Von selbst stellt das Tool nur eine Netzwerkanfrage: beim Start ein Blick auf GitHub, ob es eine neuere Version gibt (gesendet wird nichts). Der Ping-Test läuft nur, wenn du ihn anklickst
 - **Open Source** — eine lesbare PowerShell-Datei; jede Aktion steht im Log `%TEMP%\GameOptimizerPro_*.log`
 
 ## 📋 Voraussetzungen
@@ -167,7 +167,7 @@ Ein Preset setzt nur die Haken — du prüfst die Liste und klickst selbst auf *
 <details>
 <summary><b>Wie mache ich alles rückgängig?</b></summary>
 
-**Backups & Log → Revert all** setzt jeden Tweak, den GameOptimizerPro angewendet hat, auf den Windows-Standard zurück (oder auf deinen eigenen früheren Wert, wo einer gemerkt wurde); was du selbst eingestellt hast, bleibt. Entfernte Apps kommen über den Microsoft Store oder den Wiederherstellungspunkt *GameOptimizerPro Backup* (angelegt vor App-Entfernungen) in der Windows-Systemwiederherstellung zurück.
+**Backups & Log → Revert all** setzt jede Einstellung, die GameOptimizerPro geändert hat, auf den Windows-Standard zurück (oder auf deinen eigenen früheren Wert, wo einer gemerkt wurde); was du selbst eingestellt hast, bleibt. Entfernte Apps kommen über den Microsoft Store (OneDrive: sein Installer, Recall: die Windows-Features) oder den Wiederherstellungspunkt *GameOptimizerPro Backup* (angelegt vor App-Entfernungen) in der Windows-Systemwiederherstellung zurück. Was die Bereinigungen gelöscht haben, bleibt gelöscht.
 </details>
 
 <details>

@@ -40,8 +40,8 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 
 ## ✨ Why GameOptimizerPro
 
-- ↩️ **Every setting can be undone** — each of the 103 tweaks has its own revert back to the Windows default, or to your own earlier value where you had set one (page file size, power plan and its times, DNS servers, network adapters, services, telemetry tasks, location, boot timer, folder views, sound scheme, visual effects) — everything the app applied at once (*Revert all*; settings you made yourself stay) or just the ones you tick (*Revert selected*). Only two kinds are one-way: app removals (they come back through the Microsoft Store or System Restore) and the cleanups (deleted files stay deleted — the question before *Apply* lists them by name).
-- 🟢 **You see what is active** — 93 tweaks have a live status check read straight from Windows (registry, services, power plan), not from a list of what you once clicked.
+- ↩️ **Every setting can be undone** — each tweak that changes a setting has its own revert back to the Windows default, or to your own earlier value where you had set one (page file size, power plan and its times, DNS servers, network adapters, services, telemetry tasks, location, boot timer, folder views, sound scheme, visual effects) — everything the app applied at once (*Revert all*; settings you made yourself stay) or just the ones you tick (*Revert selected*). Only two kinds are one-way: the 5 app removals (they come back through the Microsoft Store or System Restore, OneDrive through its installer, Recall through the Windows Features) and the 10 cleanups (deleted files stay deleted — the question before *Apply* names each one that deletes files).
+- 🟢 **You see what is active** — 93 tweaks have a live status check read straight from Windows (registry, services, power plan), not from a list of what you once clicked. The other 10 are the one-time cleanups, where nothing is left to check.
 - 🔄 **Notices when Windows resets your tweaks** — updates like to switch things back. At start the app compares with your last Apply and offers to re-apply what was reverted.
 - 🛟 **Safety net before every change** — a `.reg` backup of every affected key before every Apply and Revert, plus a System Restore point whenever apps are removed.
 - 🧾 **Honest descriptions** — every tweak says what it does, what it costs and where Windows ignores it (e.g. policies that only work on Enterprise / Education).
@@ -67,7 +67,7 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 | 🪟 Windows | 51 | Debloat (Copilot, Recall, OneDrive, suggested apps, tips & ads), telemetry & privacy, the Windows AI switches, Windows Update control, background apps, Ultimate Performance, timer (dynamic tick), quality of life |
 | 🎮 Gaming | 7 | Game Mode, MMCSS, CPU priority, fullscreen optimizations, the Windows switch for GPU scheduling (HAGS), shader cache |
 | 🌐 Network | 11 | Nagle, LSO, network throttling, DNS (Cloudflare / Google, IPv4 + IPv6), TCP auto-tuning, Energy-Efficient Ethernet, interrupt moderation, adapter power saving |
-| 💾 RAM & Storage | 14 | Page file, memory compression, TRIM, write cache, hibernation + **Deep Clean** (6 cleanups, each shows the MB it freed) |
+| 💾 RAM & Storage | 14 | Page file, memory compression, TRIM, write cache, hibernation + **Deep Clean** (6 cleanups) |
 | 🪟 Windows 11 | 7 | Classic right-click menu, left taskbar, widgets, Start recommendations, End Task, Dynamic Lighting |
 | 🔊 Audio | 4 | Audio enhancements, MMCSS audio, audio service priority, sound scheme |
 | ⚡ Power | 9 | USB / USB 3 / PCIe power saving, disk and system sleep, wake timers, display timeout, CPU min / max state |
@@ -133,14 +133,14 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 |---|:---:|---|
 | 🟢 **Minimal** | 16 | Safe basics: privacy, gaming priority, network latency. No app removal — the ideal first run. |
 | 🟠 **Balanced** | 64 | Minimal + Ultimate Performance, timer and audio tweaks, GPU scheduling (HAGS), light debloat (Copilot, Recall, tips & ads) and the Windows AI and privacy switches. The recommended all-round setup. |
-| 🔴 **Aggressive** | 80 | Balanced plus Xbox and OneDrive removal, no background Store apps, no drivers from Windows Update, no hibernation, no memory compression, the telemetry block in the hosts file. For experienced users. A tweak Microsoft documents as a debugging setting (dynamic tick), *Disable Write-Cache Buffer Flushing* (risk of data loss) and two that Microsoft measured as making things slower or no faster (Prefetch / SysMain off, fullscreen optimizations off) are in no preset. |
+| 🔴 **Aggressive** | 80 | Balanced plus Xbox and OneDrive removal, no background Store apps, no drivers from Windows Update, no sleep or hibernation, no Windows Search index, no lock screen, no memory compression, the telemetry block in the hosts file and a few smaller ones. For experienced users. A tweak Microsoft documents as a debugging setting (dynamic tick), *Disable Write-Cache Buffer Flushing* (risk of data loss) and two that Microsoft measured as making things slower or no faster (Prefetch / SysMain off, fullscreen optimizations off) are in no preset. |
 
-A preset only ticks the boxes — you review the list and click **Apply selected** yourself. Tweaks that are already active are left as they are. On purpose in no preset: turning off automatic Windows updates or TCP auto-tuning, the scheduled drive optimization, holding feature updates, the DNS providers and a few matters of taste.
+A preset only ticks the boxes — you review the list and click **Apply selected** yourself. Tweaks that are already active are left as they are. On purpose in no preset: the 10 one-time cleanups, turning off automatic Windows updates or TCP auto-tuning, the scheduled drive optimization, holding feature updates, the DNS providers and a few matters of taste.
 
 ### 🛠️ Tools
 
 - 📊 **Dashboard** — hardware overview, optimization score (against the recommended Balanced preset), notice when a newer release is out, monitor refresh-rate check, with an NVIDIA graphics card a check whether G-Sync, V-Sync and the frame rate limit in the driver fit the main monitor (shown only, the driver is never changed), live CPU / RAM / disk / network monitor, ping test (latency, packet loss, jitter), snapshot & compare (kept after a restart, e.g. across a Windows update)
-- 🔧 **BIOS Guide** — 16 platforms (AM5, AM4, Intel LGA1851 / 1700 / 1200 / 1151), menu paths for ASUS, MSI, Gigabyte and ASRock, live check of EXPO/XMP, Resizable BAR, CSM and Secure Boot. Read-only: you change the BIOS yourself
+- 🔧 **BIOS Guide** — 15 platforms (AM5, AM4, Intel LGA1851 / 1700 / 1200 / 1151) and a general list for all others, menu paths for ASUS, MSI, Gigabyte and ASRock, live check of EXPO/XMP, Resizable BAR, CSM and Secure Boot. Read-only: you change the BIOS yourself
 - 🚀 **Startup Manager** — Run keys, startup folders and the startup tasks of Store apps, disable / enable the same way Task Manager does — nothing is deleted; the boot delay Windows measured, where it logged one
 - ⚙️ **Services** — asks before touching critical services like Windows Update, BITS or the print spooler; *Enable* brings back the start type a service had before
 - 🗄️ **Backups & Log** — registry backups, System Restore, Revert all, log file
@@ -149,9 +149,9 @@ A preset only ticks the boxes — you review the list and click **Apply selected
 ## 🛡️ Safety
 
 - **Registry backup** before every Apply and Revert — the `.reg` files are kept in `%LOCALAPPDATA%\GameOptimizerPro\RegistryBackups` (the newest 20 of this app, plus the very first one, about 3 MB each). Double-clicking one puts the saved values back; `_remove-new-keys.reg` deletes keys that did not exist yet. If the backup can't be saved completely, the app asks before it changes anything. **A restore point** comes on top whenever an Apply removes apps
-- **Removed apps** (OneDrive, Xbox, …) are the one thing a revert can't reinstall — they come back through the Microsoft Store (OneDrive: its installer) or System Restore. If System Protection is off, the app asks before removing anything. Those tweaks are marked *removes app*
+- **What a revert can't bring back** — removed apps (OneDrive, Xbox, …) and the files the cleanups deleted. Apps come back through the Microsoft Store (OneDrive: its installer, Recall: the Windows Features) or System Restore; if System Protection is off, the app asks before removing anything. Those tweaks are marked *removes app*. Deleted files stay deleted
 - **SHA256 chain** — `install.ps1` only runs a script whose hash matches [CHECKSUMS.txt](CHECKSUMS.txt), and starts exactly those bytes from a folder only administrators can write to
-- **No background process, no telemetry** — the check for reverted tweaks runs only when you start the app. The one network request: at start, a look at GitHub for a newer release (nothing is sent)
+- **No background process, no telemetry** — the check for reverted tweaks runs only when you start the app. On its own the app makes one network request: at start, a look at GitHub for a newer release (nothing is sent). The ping test only runs when you click it
 - **Open source** — one readable PowerShell file; every action is logged to `%TEMP%\GameOptimizerPro_*.log`
 
 ## 📋 Requirements
@@ -165,7 +165,7 @@ A preset only ticks the boxes — you review the list and click **Apply selected
 <details>
 <summary><b>How do I undo everything?</b></summary>
 
-**Backups & Log → Revert all** sets every tweak GameOptimizerPro applied back to the Windows default (or to your own earlier value where it noted one); settings you made yourself stay. Removed apps come back through the Microsoft Store or the restore point *GameOptimizerPro Backup* (created before app removals) in Windows System Restore.
+**Backups & Log → Revert all** sets every setting GameOptimizerPro changed back to the Windows default (or to your own earlier value where it noted one); settings you made yourself stay. Removed apps come back through the Microsoft Store (OneDrive: its installer, Recall: the Windows Features) or the restore point *GameOptimizerPro Backup* (created before app removals) in Windows System Restore. Files the cleanups deleted stay deleted.
 </details>
 
 <details>

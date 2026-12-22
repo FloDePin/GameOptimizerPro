@@ -6,6 +6,25 @@ All notable changes to GameOptimizerPro (the PowerShell edition), newest first. 
 
 ---
 
+## [1.3.8] — 2026-12-22
+
+Corrected texts and new pictures. Nothing about the tweaks changed: 103 tweaks, presets 16 / 64 / 80.
+
+- **What can be undone** — the README and the line under *Tweaks* said that every tweak can be undone. That is true for every setting, but not for the ten one-time cleanups: deleted files stay deleted. Both say so now, also the cards under *Backups & Log*.
+- **README** — explains the two numbers (103 tweaks, 93 with a live status, the other ten are the cleanups). It also names what was missing: *Aggressive* turns off sleep, the search index and the lock screen, the ping test uses the network when you click it, OneDrive comes back through its installer and Recall through the Windows Features.
+- **New pictures** — all screenshots now show the current version.
+- **Two small fixes** — the line under the dashboard score counts the ten one-time actions too (it added up to 93, not 103), and *Load a list …* does nothing while an *Apply* or *Revert* is running.
+
+<details>
+<summary><b>Development log — 1.3.8</b></summary>
+
+- **Pictures** — made by the offscreen test with example paths instead of real ones. The release check refuses a picture that didn't come from there or is more than three versions old.
+- **Smaller corrections** — the BIOS Guide has 15 platforms and a general list (the README counted 16), and not every *Deep Clean* cleanup reports the MB it freed.
+
+</details>
+
+---
+
 ## [1.3.7] — 2026-12-22
 
 Fixes from two more audits: *Apply* and *Revert* check their own work and keep better track of what was changed. No new tweaks, nothing removed: 103 tweaks, presets 16 / 64 / 80.
