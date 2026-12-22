@@ -6,6 +6,57 @@ All notable changes to GameOptimizerPro (the PowerShell edition), newest first. 
 
 ---
 
+## [1.3.7] — 2026-12-22
+
+Fixes from two more audits: *Apply* and *Revert* check their own work and keep better track of what was changed. No new tweaks, nothing removed: 103 tweaks, presets 16 / 64 / 80.
+
+- **Revert checks the result** — after *Revert* the app reads every status again and names what Windows still reports as active. Those stay recorded, with your earlier value, so you can try again.
+- **Nothing gets lost from the record** — a tweak is noted before it runs, so *Revert all* also knows one that broke halfway. If the list can't be saved, the app asks before it changes anything. *Re-apply* from the question at the start now runs like a normal *Apply*.
+- **Ultimate Performance plan and DNS** — the plan now also gets the power tweaks you had applied before. Switching from Cloudflare to Google DNS no longer brings up a question at every start.
+- **More of your own values come back** — folder views, sound scheme, visual effects, network adapter settings, TCP auto-tuning, audio enhancements per device and the write cache setting of each drive. Changes made with an older version have no such note.
+- **More careful cleanups** — *Clean Temp Files* only touches folders that look like temp folders and keeps files from the last 24 hours. The Windows Update cache is only deleted once the update service has stopped.
+- **OneDrive asks first** — with a signed-in account the app says what gets cut off (files that are only online, Desktop or Documents inside OneDrive) and lets you keep OneDrive.
+- **Less waiting for good** — stopping services, the restore point, app removals and a few Windows queries now have a time limit.
+- **Better hints** — memory integrity is no longer shown as a warning (Riot Vanguard can require it). On Ryzen 9 X3D processors with two CCDs the presets leave the Game Bar alone. *Disable Automatic Windows Updates* is greyed out on Home.
+
+<details>
+<summary><b>Development log — 1.3.7</b></summary>
+
+- **Half-applied tweaks** — the record marks a tweak as started before its action runs. What breaks, or is not in effect afterwards, is kept for *Revert all* only.
+- **Revert** — a status check follows; the own-value notes of what is still active are put back. Reserved storage, memory compression, boot timer and LSO report a failed revert instead of only logging it. What was your own setting before, or is part of the Ultimate plan, counts as set back. A revert that Windows only took in part (also a telemetry task, a network adapter or a battery value) no longer counts as done, and a failed one brings no question about it at the next start.
+- **Save first, then change** — DNS servers, *HAGS* and the Services Manager stop if the earlier value can't be saved.
+- **Svchost** — without a RAM size from Windows nothing is written (it wrote 0 before).
+- **Record file** — written next to its place and swapped in with one step, the version before is kept as `.bak`; a file that is held by another program is never taken for an empty one. The new file is on the disk before the swap, one that only holds NUL characters (power loss) counts as empty, and a tweak from an older record is not listed twice.
+- **Power tweaks and the Ultimate plan** — the recorded ones are written into the new plan as well; its "never" wins over an earlier 15-minute display timeout. A plan that can't be created is reported.
+- **Two DNS tweaks** — applying one drops the other from the record.
+- **Temp files** — a `%TEMP%` that points to a drive root or a folder with other files is left alone and reported; files younger than 24 hours stay, also in `Windows\Temp` with *Clean System Logs & Crash Dumps*. The folder's name has to say temp (*Templates* or *Attempt* don't count).
+- **Memory integrity** — neutral in the dashboard in both states, with a word on anti-cheats that require it.
+- **Question at the start** — *Re-apply* uses the normal *Apply* (backup, checks, result; restore point where apps are removed). *No* keeps these tweaks for *Revert all* without asking again.
+- **Errors are errors** — *Disable Memory Compression*, *Disable Reserved Storage* and *Run Disk Cleanup* count as failed when Windows refuses.
+- **Registry backup** — says when the drives' own settings are missing, and now includes the IPv6 parameters and OneDrive's Explorer entry.
+- **Time limits** — services 30 seconds, restore point 5 minutes, app removals 20 minutes, `ipconfig /renew` 1 minute, live monitor queries 5 seconds; a broken ping test shows *no result* and the button works again. While the Services Manager works, its buttons are locked and it can't be closed. The page file is only changed when Windows answers.
+- **Hosts file** — written beside the file and swapped in; a UTF-8 or UTF-16 mark, the line ends and every other line stay byte for byte.
+- **Own values** — TCP auto-tuning, *Energy-Efficient Ethernet*, *Interrupt Moderation*, visual effects, sound scheme, audio enhancements and a battery value in the power plans are noted before the change.
+- **Remove OneDrive** — the setup only starts from folders that need admin rights to write; if OneDrive is still there afterwards, its settings stay and the tweak reports it.
+- **Write cache** — only drives that are clearly inside the PC (NVMe, SATA, SAS, ATA, RAID), so a USB case that calls itself SCSI is left alone.
+- **Copilot and Game Bar** — only Microsoft's Copilot packages are removed; without an answer from Windows the Game Bar links are not touched.
+- **Restart question** — says to save your work first: open programs are closed without asking. *No* is preselected.
+- **LSO** — only the connected network cards; VPN and Hyper-V adapters stay.
+- **Startup Manager** — several startup tasks of one Store app each have their own row again.
+- **Start lines** — the app and the installer start PowerShell by its full path, without `-WindowStyle Hidden` in the argument line (the window is hidden by the start itself); Explorer and Notepad are opened the same way. The drive row uses your system drive. The CI workflow pins `actions/checkout` to a commit.
+- **Old backups** — the newest 20 and the very first one are kept.
+- **Restore Classic Right-Click Menu** — the description and the questions say that Explorer restarts right away.
+- **Folder views** — copied before they are deleted, *Revert* brings them back after signing out. If the views can't be reset, the copy is kept.
+- **Retired values** — the GPU timeout values are only removed with this app's own record; ECN and TCP timestamps are no longer touched.
+- **Windows Home** — *Disable Automatic Windows Updates* needs Pro (Microsoft's policy list).
+- **Game Bar on X3D** — Ryzen 9 7900X3D, 7950X3D, 9900X3D, 9950X3D and the HX3D laptop chips: AMD's driver recognizes games through it. *Remove Xbox Apps* says so too.
+- **Cleanup details** — a folder is only deleted once it is empty, so a file added meanwhile stays; sizes are not measured through linked folders; the update service only starts again if it was running. Folders that stay keep their hidden or system mark.
+- **Tests** — 41 new scenarios on both test PCs and new unit tests with the real *Apply* and *Revert* handlers, the record, the hosts file, the backup and the time limits. The real system unchanged.
+
+</details>
+
+---
+
 ## [1.3.6] — 2026-12-17
 
 The dashboard now shows, with an NVIDIA graphics card, whether G-Sync, V-Sync and the frame rate limit in the driver fit the main monitor. Shown only: no button, no tweak, nothing is written. No new tweaks, nothing removed: 103 tweaks, presets 16 / 64 / 80.

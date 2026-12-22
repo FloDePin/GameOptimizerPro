@@ -1,4 +1,4 @@
-# GameOptimizerPro v1.3.6 - Checksums (SHA256)
+# GameOptimizerPro v1.3.7 - Checksums (SHA256)
 #
 # Verify the file you downloaded matches the published version before
 # running it with Administrator rights:
@@ -10,4 +10,4 @@
 # Update this file (and the $ExpectedHash constant in install.ps1) every
 # time GameOptimizerPro.ps1 changes.
 
-1F9CE2810C815325B6FDEDA85045B5A625A90C9810805E9768E2991CA3C59727  GameOptimizerPro.ps1
+5191AFD22B376F4A4A1EA444CE75F12D94E2187BB6B31CE5F4349522A215C531  GameOptimizerPro.ps1

@@ -40,7 +40,7 @@ powershell -ExecutionPolicy Bypass -File .\GameOptimizerPro.ps1
 
 ## ✨ Why GameOptimizerPro
 
-- ↩️ **Every setting can be undone** — each of the 103 tweaks has its own revert back to the Windows default, or to your own earlier value where you had set one (page file size, power plan and its times, DNS servers, network adapters, services, telemetry tasks, location, boot timer) — everything the app applied at once (*Revert all*; settings you made yourself stay) or just the ones you tick (*Revert selected*). Only two kinds are one-way: app removals (they come back through the Microsoft Store or System Restore) and the cleanups (deleted files stay deleted — the question before *Apply* lists them by name).
+- ↩️ **Every setting can be undone** — each of the 103 tweaks has its own revert back to the Windows default, or to your own earlier value where you had set one (page file size, power plan and its times, DNS servers, network adapters, services, telemetry tasks, location, boot timer, folder views, sound scheme, visual effects) — everything the app applied at once (*Revert all*; settings you made yourself stay) or just the ones you tick (*Revert selected*). Only two kinds are one-way: app removals (they come back through the Microsoft Store or System Restore) and the cleanups (deleted files stay deleted — the question before *Apply* lists them by name).
 - 🟢 **You see what is active** — 93 tweaks have a live status check read straight from Windows (registry, services, power plan), not from a list of what you once clicked.
 - 🔄 **Notices when Windows resets your tweaks** — updates like to switch things back. At start the app compares with your last Apply and offers to re-apply what was reverted.
 - 🛟 **Safety net before every change** — a `.reg` backup of every affected key before every Apply and Revert, plus a System Restore point whenever apps are removed.
@@ -148,7 +148,7 @@ A preset only ticks the boxes — you review the list and click **Apply selected
 
 ## 🛡️ Safety
 
-- **Registry backup** before every Apply and Revert — the `.reg` files are kept in `%LOCALAPPDATA%\GameOptimizerPro\RegistryBackups` (the newest 20 of this app, about 3 MB each). Double-clicking one puts the saved values back; `_remove-new-keys.reg` deletes keys that did not exist yet. If the backup can't be saved completely, the app asks before it changes anything. **A restore point** comes on top whenever an Apply removes apps
+- **Registry backup** before every Apply and Revert — the `.reg` files are kept in `%LOCALAPPDATA%\GameOptimizerPro\RegistryBackups` (the newest 20 of this app, plus the very first one, about 3 MB each). Double-clicking one puts the saved values back; `_remove-new-keys.reg` deletes keys that did not exist yet. If the backup can't be saved completely, the app asks before it changes anything. **A restore point** comes on top whenever an Apply removes apps
 - **Removed apps** (OneDrive, Xbox, …) are the one thing a revert can't reinstall — they come back through the Microsoft Store (OneDrive: its installer) or System Restore. If System Protection is off, the app asks before removing anything. Those tweaks are marked *removes app*
 - **SHA256 chain** — `install.ps1` only runs a script whose hash matches [CHECKSUMS.txt](CHECKSUMS.txt), and starts exactly those bytes from a folder only administrators can write to
 - **No background process, no telemetry** — the check for reverted tweaks runs only when you start the app. The one network request: at start, a look at GitHub for a newer release (nothing is sent)

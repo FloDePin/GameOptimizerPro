@@ -7,11 +7,11 @@ $dest = "$env:TEMP\GameOptimizerPro.ps1"
 # integrity check against corruption/tampering in transit -- it does not
 # replace reading the source, but lets users verify what they're about
 # to run with Admin rights without having to read the whole script by hand.
-$ExpectedHash = "1F9CE2810C815325B6FDEDA85045B5A625A90C9810805E9768E2991CA3C59727"
+$ExpectedHash = "5191AFD22B376F4A4A1EA444CE75F12D94E2187BB6B31CE5F4349522A215C531"
 
 # Keep this in sync with $Script:AppVersion in GameOptimizerPro.ps1. It also picks the
 # release tag the script is downloaded from (see below); integrity is $ExpectedHash.
-$ScriptVersion = "1.3.6"
+$ScriptVersion = "1.3.7"
 
 Write-Host ""
 Write-Host "  GameOptimizerPro v$ScriptVersion Installer" -ForegroundColor Red
@@ -111,6 +111,9 @@ $loader = $loader.Replace('__SRC__', $dest.Replace("'", "''")).Replace('__HASH__
 # together with -EncodedCommand that is the pattern antivirus heuristics flag.
 $psArgs = "-NoProfile -STA -EncodedCommand " + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($loader))
 
+# Full path: never a powershell.exe from the current folder or somewhere on the PATH
+$psExe = Join-Path ([Environment]::SystemDirectory) 'WindowsPowerShell\v1.0\powershell.exe'
+
 # Check if already running as admin
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -120,7 +123,7 @@ $launched = $false
 if ($isAdmin) {
     # Already admin -- launch the GUI in its own hidden PowerShell process.
     try {
-        Start-Process powershell.exe -ArgumentList $psArgs -WindowStyle Hidden
+        Start-Process $psExe -ArgumentList $psArgs -WindowStyle Hidden
         $launched = $true
     } catch {
         Write-Host "  [ERROR] Script launch failed: $_" -ForegroundColor Red
@@ -130,7 +133,7 @@ if ($isAdmin) {
     # Need elevation -- launch the GUI elevated and hidden.
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
-        $psi.FileName        = "powershell.exe"
+        $psi.FileName        = $psExe
         $psi.Arguments       = $psArgs
         $psi.Verb            = "runas"
         $psi.UseShellExecute = $true
