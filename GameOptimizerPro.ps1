@@ -9,7 +9,7 @@
 .AUTHOR
     FloDePin
 .VERSION
-    1.3.8
+    1.3.9
 #>
 
 $ErrorActionPreference = "Continue"
@@ -26,7 +26,7 @@ if ($PSVersionTable.PSEdition -ne 'Core') {
 # startup/close log lines all derive from this, so a version bump only needs
 # to change this ONE value (keep it in sync with the .VERSION block above).
 # -----------------------------------------
-$Script:AppVersion = "1.3.8"
+$Script:AppVersion = "1.3.9"
 
 # --- STARTUP LOG (mehrere Orte) ---
 $logPaths = @(
@@ -5628,9 +5628,21 @@ function Read-Snapshot {
         foreach ($l in ($lines | Select-Object -Skip 1)) {
             if ($l -match '^(.+)=([TFN])$') { $states[$Matches[1]] = $(if ($Matches[2] -eq 'T') { $true } elseif ($Matches[2] -eq 'F') { $false } else { $null }) }
         }
+        # up to 1.3.8 a snapshot could be saved without a single tweak; compared, it would report "no changes"
+        if (-not $states.Count) { return $null }
         @{ Time = $time; States = $states }
     } catch { $null }
 }
+# Status of every tweak for Snapshot & compare. A function on purpose: a .GetNewClosure() handler sees this
+# script's functions (Register-ClosureFunctions), but not its variables when the app is started with
+# "& file" like the installer does -- until 1.3.8 a snapshot held 0 tweaks there.
+function Get-AllStates {
+    $states = [ordered]@{}
+    Start-StatusPass
+    try { foreach ($tweak in $AllTweaks) { if ($CheckFunctions.ContainsKey($tweak.Name)) { try { $states[$tweak.Name] = & $CheckFunctions[$tweak.Name] } catch { $states[$tweak.Name] = $null } } } } finally { Stop-StatusPass }
+    $states
+}
+function Test-Busy { [bool]$Script:Busy }
 function Get-SvcStartMode([string]$Name) {
     $k = "HKLM:\SYSTEM\CurrentControlSet\Services\$Name"
     switch ("$(Get-RegVal $k 'Start')") {
@@ -6984,9 +6996,9 @@ function Build-DashboardPage {
     $snapState = @{ Snap = (Read-Snapshot) }
     if ($snapState.Snap) { $resultPanel.Children.Add((New-Text "Saved snapshot from $($snapState.Snap.Time.ToString('dd.MM.yyyy HH:mm')) -- click Compare." 12 $U.DIM -DE "Gespeicherter Snapshot vom $($snapState.Snap.Time.ToString('dd.MM.yyyy HH:mm')) -- auf Compare klicken.")) | Out-Null }
     $btnSnapshot.Add_Click({
-        $states = @{}
-        Start-StatusPass
-        try { foreach ($tweak in $AllTweaks) { if ($CheckFunctions.ContainsKey($tweak.Name)) { try { $states[$tweak.Name] = & $CheckFunctions[$tweak.Name] } catch { $states[$tweak.Name] = $null } } } } finally { Stop-StatusPass }
+        if (Test-Busy) { return }
+        Set-Status "Checking the status of every tweak ..."
+        $states = Get-AllStates
         $snapState.Snap = @{ Time = Get-Date; States = $states }
         $kept = Save-Snapshot $snapState.Snap
         $resultPanel.Children.Clear()
@@ -6994,29 +7006,32 @@ function Build-DashboardPage {
         $msgEN = "Snapshot taken at $now -- $($states.Count) tweaks recorded" + $(if ($kept) { ", kept after a restart." } else { " (could not be saved -- only until the app closes)." })
         $msgDE = "Snapshot um $now erstellt -- $($states.Count) Tweaks erfasst" + $(if ($kept) { ", bleibt nach einem Neustart erhalten." } else { " (konnte nicht gespeichert werden -- gilt nur, bis die App geschlossen wird)." })
         $resultPanel.Children.Add((New-Text (Select-Lang $msgEN $msgDE) 12 $U.GREEN -Wrap)) | Out-Null
+        Set-Status "Snapshot taken: $($states.Count) tweaks"
     }.GetNewClosure())
     $btnCompare.Add_Click({
+        if (Test-Busy) { return }
         $resultPanel.Children.Clear()
         if (-not $snapState.Snap) { $resultPanel.Children.Add((New-Text (Select-Lang "No snapshot yet -- click 'Take snapshot' first." "Noch kein Snapshot -- zuerst auf 'Take snapshot' klicken.") 12 $U.AMBER)) | Out-Null; return }
         $since = if ($snapState.Snap.Time.Date -eq (Get-Date).Date) { $snapState.Snap.Time.ToString('HH:mm:ss') } else { $snapState.Snap.Time.ToString('dd.MM.yyyy HH:mm') }
         $resultPanel.Children.Add((New-Text (Select-Lang "Changes since $($since):" "Änderungen seit $($since):") 12 $U.TEXT 'SemiBold' -Margin 0, 0, 0, 4)) | Out-Null
         $changeCount = 0
-        Start-StatusPass
-        try {
-        foreach ($tweak in $AllTweaks) {
-            if (-not $CheckFunctions.ContainsKey($tweak.Name) -or -not $snapState.Snap.States.ContainsKey($tweak.Name)) { continue }
-            $before = $snapState.Snap.States[$tweak.Name]
-            try { $after = & $CheckFunctions[$tweak.Name] } catch { $after = $null }
+        Set-Status "Checking the status of every tweak ..."
+        $states = Get-AllStates
+        foreach ($name in $states.Keys) {
+            # .Contains: the states are an ordered table, or a hashtable when read from disk
+            if (-not $snapState.Snap.States.Contains($name)) { continue }
+            $before = $snapState.Snap.States[$name]
+            $after = $states[$name]
             if ($before -ne $after) {
                 $changeCount++
                 # No hashtable lookup with a $null key here (illegal in a PowerShell hash literal)
                 $lblBefore = if ($null -eq $before) { Select-Lang "unknown" "unbekannt" } elseif ($before -eq $true) { Select-Lang "active" "aktiv" } else { Select-Lang "inactive" "inaktiv" }
                 $lblAfter  = if ($null -eq $after)  { Select-Lang "unknown" "unbekannt" } elseif ($after  -eq $true) { Select-Lang "active" "aktiv" } else { Select-Lang "inactive" "inaktiv" }
-                $resultPanel.Children.Add((New-Text "$($tweak.Name): $lblBefore -> $lblAfter" 12 $U.TEXT2 -Margin 0, 1, 0, 1)) | Out-Null
+                $resultPanel.Children.Add((New-Text "$($name): $lblBefore -> $lblAfter" 12 $U.TEXT2 -Margin 0, 1, 0, 1)) | Out-Null
             }
         }
-        } finally { Stop-StatusPass }
         if ($changeCount -eq 0) { $resultPanel.Children.Add((New-Text (Select-Lang "No changes detected since the snapshot." "Seit dem Snapshot keine Änderungen.") 12 $U.DIM)) | Out-Null }
+        Set-Status "Compared with the snapshot: $changeCount change(s)"
     }.GetNewClosure())
 
     # ---- live monitor sampler: CIM perf classes on a BACKGROUND runspace; the UI timer only reads ----

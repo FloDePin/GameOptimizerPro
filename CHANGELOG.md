@@ -6,6 +6,22 @@ All notable changes to GameOptimizerPro (the PowerShell edition), newest first. 
 
 ---
 
+## [1.3.9] — 2026-12-23
+
+One fix. Nothing about the tweaks changed: 103 tweaks, presets 16 / 64 / 80.
+
+- **Snapshot & compare works again** — when the app was started with the one-line installer, *Take snapshot* on the dashboard recorded 0 tweaks and *Compare* always said that nothing had changed. Both now check every tweak. An empty snapshot saved by an older version is ignored — just take a new one.
+
+<details>
+<summary><b>Development log — 1.3.9</b></summary>
+
+- **Cause** — the two buttons could not see the tweak list when the installer starts the app (a PowerShell scope rule); started directly as a file they worked. A new test checks every button of this kind, and the app test now demands a full snapshot and finds a made-up change.
+- **While *Apply* or *Revert* is running** — both buttons do nothing.
+
+</details>
+
+---
+
 ## [1.3.8] — 2026-12-22
 
 Corrected texts and new pictures. Nothing about the tweaks changed: 103 tweaks, presets 16 / 64 / 80.
